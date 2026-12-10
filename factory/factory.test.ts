@@ -281,6 +281,21 @@ test("rollback copy: copies real files from a workdir that lives under .factory/
   assert.equal(fs.existsSync(".factory/test-runs/copy/saved/node_modules"), false);
 });
 
+test("guard: feature phases, read-only classify and unknown phases fail closed", () => {
+  assert.equal(decide("spec", "edit", [".factory/spec.md"]).deny, false);
+  assert.equal(decide("spec", "edit", ["src/a.ts"]).deny, true);
+  assert.equal(decide("plan", "edit", ["test/u1.test.ts"]).deny, true);
+  assert.equal(decide("unit-test", "edit", ["test/u1.test.ts"]).deny, false);
+  assert.equal(decide("unit-test", "edit", ["src/a.ts"]).deny, true);
+  assert.equal(decide("unit-code", "edit", ["src/a.ts"]).deny, false);
+  assert.equal(decide("unit-code", "edit", ["test/u1.test.ts"]).deny, true);
+  assert.equal(decide("classify", "edit", [".factory/x"]).deny, true);
+  assert.equal(decide("typo-phase", "edit", ["src/a.ts"]).deny, true);
+  assert.equal(decide("typo-phase", "shell", ["ls"]).deny, false); // shell is still governed by the shell denylist
+  assert.equal(phaseAllows("typo-phase", "src/a.ts"), false);
+  assert.equal(phaseAllows("classify", "src/a.ts"), false);
+});
+
 test("models: a UTF-8 BOM in models.json does not break loading", async () => {
   const { writeFileSync, mkdirSync } = await import("node:fs");
   mkdirSync(".factory/test-runs", { recursive: true });

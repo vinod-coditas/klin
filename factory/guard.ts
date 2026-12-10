@@ -23,10 +23,13 @@ const EDIT_RULES: Record<string, (p: string) => boolean> = {
   plan: (p) => p.startsWith(".factory/"),
   "unit-test": (p) => p.startsWith("test/"),
   "unit-code": (p) => !p.startsWith("test/"),
+  // read-only steps
+  classify: () => false,
 };
 
 // Used by the post-step file sensor, so the hook and the sensor share one rule table.
-export const phaseAllows = (phase: string, path: string): boolean => EDIT_RULES[phase]?.(norm(path)) ?? true;
+// Fail closed: a phase with no rule may not edit anything (a typo or new phase must be added here on purpose).
+export const phaseAllows = (phase: string, path: string): boolean => EDIT_RULES[phase]?.(norm(path)) ?? false;
 
 export function decide(phase: string, action: string, resources: string[]): Decision {
   const paths = resources.map(norm);
@@ -42,10 +45,9 @@ export function decide(phase: string, action: string, resources: string[]): Deci
       return { deny: true, message: "harness and secret files are read-only" };
     }
     const allowed = EDIT_RULES[phase];
-    if (allowed) {
-      const bad = paths.find((p) => !allowed(p));
-      if (bad) return { deny: true, message: `phase "${phase}" may not edit ${bad}` };
-    }
+    if (!allowed) return { deny: true, message: `phase "${phase}" has no edit rule; edits are denied` };
+    const bad = paths.find((p) => !allowed(p));
+    if (bad) return { deny: true, message: `phase "${phase}" may not edit ${bad}` };
   }
   return { deny: false };
 }
