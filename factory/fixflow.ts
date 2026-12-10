@@ -11,6 +11,7 @@ import { emptyUsage, totalTokens, ProviderError } from "./agent.ts";
 import type { Usage } from "./agent.ts";
 import { snapshotFiles, changedPaths, restore } from "./files.ts";
 import { analyze, setup, sonarUp } from "./sonar.ts";
+import { writeMeta } from "./pr.ts";
 import { audit, overBudget, readJson, saveCopy, spent, step as rtStep } from "./runtime.ts";
 import type { BaseCtx } from "./runtime.ts";
 
@@ -39,6 +40,7 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
   const models = loadModels(opts.modelsPath);
   const runDir = resolve(opts.runRoot ?? ".factory/runs", `fix-${Date.now()}`);
   mkdirSync(runDir, { recursive: true });
+  writeMeta(runDir, { kind: "fix", src: resolve(opts.src), task: opts.task });
   let sonarStatus: FixResult["sonar"] = "skipped"; // declared before finish(): the router path calls finish() early
   const finish = (c: Ctx | undefined, status: FixResult["status"], reason: string | undefined, extra: Partial<FixResult> = {}): FixResult => {
     const res: FixResult = {

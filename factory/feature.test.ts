@@ -41,6 +41,15 @@ test("feature flow: red then green then final gate completes and counts the new 
   assert.equal(r.status, "done", r.reason);
   assert.equal(r.units[0].status, "done");
   assert.equal(r.newTests.length, 2);
+
+  const { buildPr } = await import("./pr.ts");
+  const md = buildPr(r.runDir);
+  assert.match(md, /Added: `test\/u1\.test\.ts`/);
+  assert.match(md, /Modified: `src\/coupon\.ts`/);
+  assert.match(md, /```mermaid[\s\S]*flowchart LR[\s\S]*:::added[\s\S]*:::modified/);
+  assert.match(md, /Unit u1: tests failed before coding \(2\) as required/);
+  assert.match(md, /Regression gate: clean/);
+  assert.doesNotMatch(md, /\.factory/); // scratch files are not part of the change
 });
 
 test("feature flow: tests that already pass (never red) are rejected", async () => {

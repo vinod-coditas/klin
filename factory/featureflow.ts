@@ -10,6 +10,7 @@ import type { Usage } from "./agent.ts";
 import { restore } from "./files.ts";
 import { analyze } from "./sonar.ts";
 import { approve, ask } from "./human.ts";
+import { writeMeta } from "./pr.ts";
 import { audit, overBudget, readJson, saveCopy, sonarStart, spent, step } from "./runtime.ts";
 import type { BaseCtx } from "./runtime.ts";
 
@@ -37,6 +38,7 @@ export async function runFeature(opts: { src: string; task: Task; auto?: boolean
   const models = loadModels(opts.modelsPath);
   const runDir = resolve(opts.runRoot ?? ".factory/runs", `feature-${Date.now()}`);
   mkdirSync(runDir, { recursive: true });
+  writeMeta(runDir, { kind: "feature", src: resolve(opts.src), task: opts.task });
   let sonar: FeatureResult["sonar"] = "skipped";
   let units: Unit[] = [];
   let newTests: string[] = [];

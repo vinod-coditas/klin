@@ -39,6 +39,7 @@ if (cmd === "fix" && arg) {
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
   const r = await runFix({ src: arg, task });
   console.log(JSON.stringify({ ...r, hypotheses: r.hypotheses.map((h) => `${h.id} ${h.status}: ${h.cause}`) }, null, 2));
+  if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "fixed" ? 0 : 1);
 }
 if (cmd === "sonar-check" && arg) {
@@ -60,7 +61,13 @@ if (cmd === "feature" && arg) {
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
   const r = await runFeature({ src: arg, task, auto: process.argv.includes("--auto") });
   console.log(JSON.stringify({ ...r, units: r.units.map((u) => `${u.id} ${u.status ?? "pending"}: ${u.title}`) }, null, 2));
+  if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "done" ? 0 : 1);
+}
+if (cmd === "pr" && arg) {
+  const { buildPr } = await import("./pr.ts");
+  console.log(buildPr(arg));
+  process.exit(0);
 }
 if (cmd === "build-adapters") {
   const { writeAdapters } = await import("./adapters.ts");
