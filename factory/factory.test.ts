@@ -227,6 +227,24 @@ test("ui: runs are read from run folders into board columns", async () => {
   assert.equal(by["fix-3"].tokens, 3); // in-flight run: tokens from the audit log, bad lines skipped
 });
 
+test("harness lint: clean repo passes; hand-edited adapter, bloated AGENTS.md and bad skill name are caught", async () => {
+  const fs = await import("node:fs");
+  const { lintHarness, writeAdapters } = await import("./adapters.ts");
+  const root = ".factory/test-runs/harness";
+  fs.rmSync(root, { recursive: true, force: true });
+  for (const p of ["AGENTS.md", "models.json", ".agents", "workflows"]) fs.cpSync(p, `${root}/${p}`, { recursive: true });
+  writeAdapters(root);
+  assert.deepEqual(lintHarness(root), []);
+
+  fs.appendFileSync(`${root}/.opencode/commands/factory-fix.md`, "\nsneaky hand edit\n");
+  fs.writeFileSync(`${root}/AGENTS.md`, "x\n".repeat(80));
+  fs.writeFileSync(`${root}/.agents/skills/software-factory/SKILL.md`, "---\nname: wrong\ndescription: d\n---\n");
+  const bad = lintHarness(root).join("\n");
+  assert.match(bad, /factory-fix\.md is out of date/);
+  assert.match(bad, /AGENTS\.md is over 60 lines/);
+  assert.match(bad, /name must equal the directory name/);
+});
+
 test("models: a UTF-8 BOM in models.json does not break loading", async () => {
   const { writeFileSync, mkdirSync } = await import("node:fs");
   mkdirSync(".factory/test-runs", { recursive: true });

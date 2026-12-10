@@ -62,6 +62,17 @@ if (cmd === "feature" && arg) {
   console.log(JSON.stringify({ ...r, units: r.units.map((u) => `${u.id} ${u.status ?? "pending"}: ${u.title}`) }, null, 2));
   process.exit(r.status === "done" ? 0 : 1);
 }
+if (cmd === "build-adapters") {
+  const { writeAdapters } = await import("./adapters.ts");
+  console.log(writeAdapters().join("\n"));
+  process.exit(0);
+}
+if (cmd === "lint-harness") {
+  const { lintHarness } = await import("./adapters.ts");
+  const bad = lintHarness();
+  console.log(bad.length ? bad.map((b) => `FAIL ${b}`).join("\n") : "harness ok");
+  process.exit(bad.length ? 1 : 0);
+}
 if (cmd === "ui") {
   const { startUi } = await import("./ui.ts");
   const port = Number(arg) || 4173;

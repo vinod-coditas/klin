@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "soft-factory",
   "version": "0.0.1",
   "private": true,
@@ -11,6 +11,10 @@
     "test": "node --experimental-strip-types --test factory/factory.test.ts",
     "test:feature": "node --experimental-strip-types --test factory/feature.test.ts",
     "typecheck": "tsc -p tsconfig.json",
+    "feature": "node --experimental-strip-types factory/cli.ts feature",
+    "ui": "node --experimental-strip-types factory/cli.ts ui",
+    "build-adapters": "node --experimental-strip-types factory/cli.ts build-adapters",
+    "lint-harness": "node --experimental-strip-types factory/cli.ts lint-harness",
     "fix": "node --experimental-strip-types factory/cli.ts fix",
     "eval": "node --experimental-strip-types factory/cli.ts eval",
     "sonar:selftest": "node --experimental-strip-types factory/cli.ts sonar-selftest"
@@ -20,4 +24,5 @@
     "typescript": "^5.9.3"
   }
 }
+
 
