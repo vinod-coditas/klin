@@ -8,7 +8,7 @@ full build process, autonomy, agent organisation, evals, codebase understanding,
   (per-task QA gates), SWE-AF (role-to-model map, retry/replan), Ralph loop (own implementation).
 - Sandbox: Docker container per task + git worktree. Docker Desktop on Windows is allowed.
 - Models: hosted open-weight API (OpenRouter-like, provider/model unknown until event day). Everything model-agnostic
-  via `models.yaml` tiers (cheap / mid / strong). `factory doctor` smoke-tests tool calling on the chosen model.
+  via `models.json` tiers (cheap / mid / strong); JSON rather than YAML to avoid a dependency. `factory doctor` smoke-tests tool calling on the chosen model.
 - Demo targets: a Coditas brownfield repo and a greenfield sample project. Stack not chosen yet.
 - Kanban: Backlog.md (MIT, markdown files, local web board, CLI with --json). Backups: Cezar, Nimbalyst.
 - PR visual: Floorplan (MIT) if its unattended mode works with any model; fallback is a Mermaid diagram from the diff.

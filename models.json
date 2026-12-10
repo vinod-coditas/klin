@@ -1,0 +1,22 @@
+{
+  "_note": "Placeholder: every tier points at a free model until the event-day provider/model is known. Change only this file.",
+  "tiers": {
+    "cheap": "opencode/deepseek-v4.1-flash-free",
+    "mid": "opencode/deepseek-v4.1-flash-free",
+    "strong": "opencode/deepseek-v4.1-flash-free"
+  },
+  "agents": {
+    "requirements": "mid",
+    "spec": "strong",
+    "planner": "strong",
+    "tracker": "cheap",
+    "coder": "mid",
+    "tester": "mid",
+    "reviewer": "strong",
+    "pr": "cheap",
+    "memory": "cheap",
+    "scout": "mid",
+    "judge": "strong"
+  },
+  "limits": { "maxRetries": 3, "maxCycles": 2, "stepsPerAgent": 40 }
+}

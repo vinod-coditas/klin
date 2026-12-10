@@ -15,6 +15,8 @@ Runs open-weight models. Full design and decisions: `docs/design.md`.
 
 ## Commands
 - `npm run doctor` — check Node, Docker, OpenCode version, model reachability.
+- `npm test` — unit tests for the router, fix-workflow guards, regression diff and model config.
+- `models.json` — the only place model names live (tiers, agent→tier, retry/step limits).
 
 ## Hard rules
 1. Agents run only inside the sandbox container on a git worktree. Never act on the host.
