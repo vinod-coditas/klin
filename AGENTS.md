@@ -1,0 +1,24 @@
+# Software Factory
+
+Open-source, configurable software factory for coding agents (OpenCode first; Claude Code and Codex later).
+Runs open-weight models. Full design and decisions: `docs/design.md`.
+
+## Layout
+- `factory/` — deterministic CLI and orchestrator (Node + TypeScript). All logic lives here, not in prompts or hooks.
+- `.agents/skills/` — Agent Skills (`SKILL.md`), tool-neutral.
+- `.opencode/` — OpenCode adapter: agents, commands, plugin hooks (thin wrappers that call `factory`).
+- `standards/` — engineering standards, one rule per ID. Wired in via `instructions`.
+- `workflows/` — fix | feature | new-project | chore state machines.
+- `sandbox/` — Docker image and compose (agent container, Sonar).
+- `evals/` — fixtures, rubrics, seeded bugs, router set.
+- `.factory/` — run state, audit log, token ledger (gitignored).
+
+## Commands
+- `npm run doctor` — check Node, Docker, OpenCode version, model reachability.
+
+## Hard rules
+1. Agents run only inside the sandbox container on a git worktree. Never act on the host.
+2. A fix needs a recorded baseline and a failing test before any patch, and one confirmed hypothesis before the patch.
+3. Stop after N failed retries and ask the human via the CLI prompt. Never guess.
+4. Hooks only call `factory`; do not put logic in plugin files.
+5. Keep this file short. Put detail in nested `AGENTS.md` files or skills. Rule files must not contradict each other.
