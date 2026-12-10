@@ -245,6 +245,25 @@ test("harness lint: clean repo passes; hand-edited adapter, bloated AGENTS.md an
   assert.match(bad, /name must equal the directory name/);
 });
 
+test("standards: rules are scoped by step, injected into prompts, and duplicate IDs are linted", async () => {
+  const fs = await import("node:fs");
+  const { loadStandards, standardsFor, lintStandards } = await import("./standards.ts");
+  const { renderPrompt } = await import("./agent.ts");
+  const root = ".factory/test-runs/standards";
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.mkdirSync(`${root}/standards`, { recursive: true });
+  fs.writeFileSync(`${root}/standards/a.md`, "---\napplies: patch\n---\n- **X-1**: only for patch\nprose line ignored\n");
+  fs.writeFileSync(`${root}/standards/b.md`, "- **Y-1**: for everyone\r\n");
+  assert.equal(loadStandards(root).length, 2);
+  assert.match(standardsFor("patch", root), /X-1: only for patch[\s\S]*Y-1/);
+  assert.doesNotMatch(standardsFor("hypothesize", root), /X-1/);
+  assert.match(standardsFor("hypothesize", root), /Y-1/);
+  assert.deepEqual(lintStandards(root), []);
+  fs.writeFileSync(`${root}/standards/c.md`, "- **Y-1**: duplicate\n");
+  assert.match(lintStandards(root)[0], /Y-1 is defined in both/);
+  assert.match(renderPrompt("fix", "patch", { title: "t" }), /Engineering standards you must follow/); // shipped standards reach the real prompt
+});
+
 test("models: a UTF-8 BOM in models.json does not break loading", async () => {
   const { writeFileSync, mkdirSync } = await import("node:fs");
   mkdirSync(".factory/test-runs", { recursive: true });

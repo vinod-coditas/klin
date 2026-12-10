@@ -2,9 +2,11 @@ import { readFileSync } from "node:fs";
 import { dockerRun } from "./sandbox.ts";
 import type { RunResult } from "./sandbox.ts";
 
+import { standardsFor } from "./standards.ts";
+
 export function renderPrompt(workflow: string, step: string, vars: Record<string, string>): string {
   const tpl = readFileSync(`workflows/${workflow}/${step}.md`, "utf8");
-  return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? "");
+  return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? "") + standardsFor(step);
 }
 
 export interface Usage { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; cost: number; steps: number }

@@ -15,7 +15,9 @@ Runs open-weight models. Full design and decisions: `docs/design.md`.
 
 ## Commands
 - `npm run doctor` — check Node, Docker, OpenCode version, model reachability.
-- `npm test` — unit tests for the router, fix-workflow guards, regression diff and model config.
+- `npm test` — unit tests (router, guards, regression diff, models, UI, harness lint). `npm run test:feature` needs Docker.
+- `npm run fix -- <dir>` / `npm run feature -- <dir> [--auto]` — run a workflow on a dir with `task.json`. `npm run eval` scores the fixtures.
+- `npm run ui` — run/monitor board. `npm run lint-harness` / `npm run build-adapters` — check / regenerate `.opencode` and `.claude` (generated, never hand-edit).
 - `models.json` — the only place model names live (tiers, agent→tier, retry/step limits).
 
 ## Hard rules

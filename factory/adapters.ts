@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { loadModels, validate } from "./models.ts";
+import { lintStandards } from "./standards.ts";
 
 // Canonical sources: AGENTS.md, .agents/skills/*, workflows/, models.json. Everything under .opencode/ and .claude/ is
 // GENERATED from them (never hand-edited) so OpenCode, Claude Code and Codex cannot drift apart. Codex reads AGENTS.md directly.
@@ -57,6 +58,8 @@ export function lintHarness(root = "."): string[] {
   for (const [wf, phases] of Object.entries(AGENT_STEPS)) for (const ph of phases) {
     if (!existsSync(resolve(root, "workflows", wf, `${ph}.md`))) bad.push(`workflows/${wf}/${ph}.md is missing`);
   }
+
+  bad.push(...lintStandards(root));
 
   try {
     const m = loadModels(resolve(root, "models.json"));
