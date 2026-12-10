@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 export interface Models {
   tiers: Record<string, string>;
   agents: Record<string, string>;
-  limits: { maxRetries: number; maxCycles: number; stepsPerAgent: number };
+  limits: { maxRetries: number; maxCycles: number; stepsPerAgent: number; maxTokensPerRun: number };
 }
 
-export const loadModels = (path = "models.json"): Models => JSON.parse(readFileSync(path, "utf8"));
+// Strip a UTF-8 BOM: Windows editors and PowerShell add one and JSON.parse rejects it.
+export const loadModels = (path = "models.json"): Models => JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, ""));
 
 export function modelFor(m: Models, agent: string): string {
   const tier = m.agents[agent];

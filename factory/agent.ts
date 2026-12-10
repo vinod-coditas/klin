@@ -7,12 +7,51 @@ export function renderPrompt(workflow: string, step: string, vars: Record<string
   return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? "");
 }
 
+export interface Usage { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; cost: number; steps: number }
+export const emptyUsage = (): Usage => ({ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0, steps: 0 });
+export const totalTokens = (u: Usage) => u.input + u.output + u.reasoning;
+
+export function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    input: a.input + b.input, output: a.output + b.output, reasoning: a.reasoning + b.reasoning,
+    cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, cost: a.cost + b.cost, steps: a.steps + b.steps,
+  };
+}
+
+// `opencode run --format json` prints one JSON event per line; step_finish events carry tokens and cost.
+export class ProviderError extends Error {}
+
+export function parseRun(stdout: string): { usage: Usage; text: string; providerError?: string } {
+  const usage = emptyUsage();
+  const text: string[] = [];
+  let providerError: string | undefined;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.startsWith("{")) continue;
+    try {
+      const e = JSON.parse(line);
+      if (e.type === "step_finish" && e.part?.tokens) {
+        const t = e.part.tokens;
+        usage.input += t.input ?? 0;
+        usage.output += t.output ?? 0;
+        usage.reasoning += t.reasoning ?? 0;
+        usage.cacheRead += t.cache?.read ?? 0;
+        usage.cacheWrite += t.cache?.write ?? 0;
+        usage.cost += e.part.cost ?? 0;
+        usage.steps += 1;
+      } else if (e.type === "text" && typeof e.part?.text === "string") text.push(e.part.text);
+      else if (e.type === "error") providerError = `${e.error?.type ?? "error"}: ${String(e.error?.message ?? "").slice(0, 200)}`;
+    } catch { /* not an event line */ }
+  }
+  return { usage, text: text.join("\n").trim(), providerError };
+}
+
 // One OpenCode run inside the sandbox. `phase` selects the guard's edit rules.
-export function runAgent(o: { dir: string; phase: string; model: string; prompt: string; timeoutMs?: number }): RunResult {
-  return dockerRun({
+export function runAgent(o: { dir: string; phase: string; model: string; prompt: string; timeoutMs?: number }): RunResult & { usage: Usage; text: string; providerError?: string } {
+  const r = dockerRun({
     dir: o.dir,
     env: { FACTORY_PHASE: o.phase },
     timeoutMs: o.timeoutMs ?? 600_000,
-    args: ["run", "--standalone", "--auto", "--model", o.model, o.prompt],
+    args: ["run", "--standalone", "--auto", "--format", "json", "--model", o.model, o.prompt],
   });
+  return { ...r, ...parseRun(r.stdout) };
 }

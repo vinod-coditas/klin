@@ -162,6 +162,38 @@ test("sensor: changed paths are checked against the phase table", () => {
   assert.deepEqual(violations(changed, (p) => phaseAllows("hypothesize", p)), ["src/a.ts", "test/new.ts"]);
 });
 
+// ---- usage ledger + router path ----
+import { parseRun, addUsage, emptyUsage, totalTokens } from "./agent.ts";
+import { runFix } from "./fixflow.ts";
+test("usage: sums step_finish events and collects text, ignores non-JSON lines", () => {
+  const ev = (o: unknown) => JSON.stringify(o);
+  const out = [
+    "warning: noise",
+    ev({ type: "text", part: { text: "hello" } }),
+    ev({ type: "step_finish", part: { cost: 0.5, tokens: { input: 100, output: 10, reasoning: 5, cache: { read: 40, write: 2 } } } }),
+    ev({ type: "step_finish", part: { cost: 0.25, tokens: { input: 50, output: 5, reasoning: 0, cache: { read: 0, write: 0 } } } }),
+  ].join("\n");
+  const { usage, text } = parseRun(out);
+  assert.equal(text, "hello");
+  assert.equal(usage.steps, 2);
+  assert.equal(totalTokens(usage), 170);
+  assert.equal(usage.cost, 0.75);
+  assert.equal(usage.cacheRead, 40);
+  assert.equal(addUsage(usage, emptyUsage()).input, 150);
+});
+
+test("usage: a provider error event is surfaced, not swallowed", () => {
+  const out = JSON.stringify({ type: "error", error: { type: "provider.free-limit", message: "Free usage limit reached", status: 429 } });
+  assert.match(parseRun(out).providerError!, /provider\.free-limit: Free usage limit reached/);
+  assert.equal(parseRun("{\"type\":\"text\",\"part\":{\"text\":\"x\"}}").providerError, undefined);
+});
+
+test("fix flow: a non-fix task goes to a human without crashing or starting containers", async () => {
+  const r = await runFix({ src: "evals/fixtures/seeded-bug-1", task: { title: "Add CSV export endpoint" }, runRoot: ".factory/test-runs" });
+  assert.equal(r.status, "needs-human");
+  assert.equal(r.usage.steps, 0);
+});
+
 // ---- tap parsing ----
 import { parseTap } from "./tests.ts";
 test("tap: parses top-level ok / not ok and ignores directives and nested lines", () => {
@@ -178,8 +210,15 @@ test("models: shipped models.json is valid and resolves every agent", () => {
   assert.throws(() => modelFor(m, "nope"), /unknown agent/);
 });
 
+test("models: a UTF-8 BOM in models.json does not break loading", async () => {
+  const { writeFileSync, mkdirSync } = await import("node:fs");
+  mkdirSync(".factory/test-runs", { recursive: true });
+  writeFileSync(".factory/test-runs/bom-models.json", "﻿" + JSON.stringify(loadModels("models.json")));
+  assert.deepEqual(Object.keys(loadModels(".factory/test-runs/bom-models.json").tiers), ["cheap", "mid", "strong"]);
+});
+
 test("models: undefined tier and bad model id are errors; same model for reviewer/coder warns", () => {
-  const bad = { tiers: { cheap: "nomodel" }, agents: { coder: "mid" }, limits: { maxRetries: 3, maxCycles: 2, stepsPerAgent: 40 } };
+  const bad = { tiers: { cheap: "nomodel" }, agents: { coder: "mid" }, limits: { maxRetries: 3, maxCycles: 2, stepsPerAgent: 40, maxTokensPerRun: 1000 } };
   assert.equal(validate(bad).errors.length, 2);
   const same = { tiers: { t: "p/m" }, agents: { coder: "t", reviewer: "t" }, limits: bad.limits };
   assert.equal(validate(same).warnings.length, 1);

@@ -49,11 +49,17 @@ if (cmd === "sonar-check" && arg) {
   console.log(JSON.stringify(found, null, 2));
   process.exit(0);
 }
+if (cmd === "sonar-selftest") {
+  const { sonarGateSelftest } = await import("./selftest.ts");
+  const r = await sonarGateSelftest();
+  console.log(JSON.stringify(r, null, 2));
+  process.exit(r.cleanOk && r.sloppyBlocked ? 0 : 1);
+}
 if (cmd === "eval") {
   const { evalAll, table } = await import("./evalrun.ts");
   const scores = await evalAll("evals/fixtures", arg);
   console.log(table(scores));
-  process.exit(scores.every((s) => s.pass) ? 0 : 1);
+  process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
 console.error("usage: factory <doctor | baseline <dir> | fix <fixtureDir> | eval [fixtureName]>");
 process.exit(2);

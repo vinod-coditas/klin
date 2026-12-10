@@ -8,7 +8,8 @@ import { newFixState, canPatch, recordPatch, onVerifyFailed, regressionDiff } fr
 import type { FixState, Hypothesis, Diff } from "./fix.ts";
 import { prepareWorkdir } from "./sandbox.ts";
 import { baseline, runTests } from "./tests.ts";
-import { renderPrompt, runAgent } from "./agent.ts";
+import { renderPrompt, runAgent, addUsage, emptyUsage, totalTokens, ProviderError } from "./agent.ts";
+import type { Usage } from "./agent.ts";
 import { snapshotFiles, changedPaths, violations, restore } from "./files.ts";
 import { phaseAllows } from "./guard.ts";
 import { analyze, setup, sonarUp } from "./sonar.ts";
@@ -24,9 +25,14 @@ export interface FixResult {
   diff?: Diff;
   changed: string[]; // files changed by the final patch
   seconds: number;
+  usage: Usage; // all agent calls in this run, from OpenCode step_finish events
+  usageByAgent: Record<string, Usage>;
 }
 
-interface Ctx { work: string; runDir: string; models: Models; state: FixState; task: Task }
+interface Ctx { work: string; runDir: string; models: Models; state: FixState; task: Task; usage: Record<string, Usage> }
+
+const spent = (c: Ctx): Usage => Object.values(c.usage).reduce(addUsage, emptyUsage());
+const overBudget = (c: Ctx): boolean => totalTokens(spent(c)) > c.models.limits.maxTokensPerRun;
 
 function audit(c: Ctx, e: Record<string, unknown>): void {
   appendFileSync(resolve(c.runDir, "audit.jsonl"), JSON.stringify({ ts: new Date().toISOString(), actor: "orchestrator", ...e }) + "\n");
@@ -39,7 +45,10 @@ function step(c: Ctx, phase: string, agent: string, vars: Record<string, string>
   const r = runAgent({ dir: c.work, phase, model: modelFor(c.models, agent), prompt: renderPrompt("fix", phase, vars) });
   const changed = changedPaths(before, snapshotFiles(c.work));
   const bad = violations(changed, (p) => (extraAllowed ? extraAllowed(p, before) : phaseAllows(phase, p)));
-  audit(c, { step: phase, agent, model: modelFor(c.models, agent), code: r.code, seconds: (Date.now() - t0) / 1000, changed, violations: bad, reply: r.stdout.slice(-300) });
+  c.usage[agent] = addUsage(c.usage[agent] ?? emptyUsage(), r.usage);
+  audit(c, { step: phase, agent, model: modelFor(c.models, agent), code: r.code, seconds: (Date.now() - t0) / 1000, usage: r.usage, changed, violations: bad, reply: r.text.slice(-300), providerError: r.providerError, stderr: r.code ? r.stderr.slice(-300) : undefined });
+  // A provider failure (quota, auth, outage) is not a bad hypothesis: stop and tell the human, do not burn retries.
+  if (r.providerError) throw new ProviderError(`model provider error in step ${phase}: ${r.providerError}`);
   return { r, changed, bad, before };
 }
 
@@ -58,8 +67,12 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
   const models = loadModels(opts.modelsPath);
   const runDir = resolve(opts.runRoot ?? ".factory/runs", `fix-${Date.now()}`);
   mkdirSync(runDir, { recursive: true });
+  let sonarStatus: FixResult["sonar"] = "skipped"; // declared before finish(): the router path calls finish() early
   const finish = (c: Ctx | undefined, status: FixResult["status"], reason: string | undefined, extra: Partial<FixResult> = {}): FixResult => {
-    const res: FixResult = { status, reason, runDir, workDir: c?.work, sonar: sonarStatus, cycles: c?.state.cycles ?? 0, hypotheses: c?.state.hypotheses ?? [], changed: [], seconds: (Date.now() - t0) / 1000, ...extra };
+    const res: FixResult = {
+      status, reason, runDir, workDir: c?.work, sonar: sonarStatus, cycles: c?.state.cycles ?? 0, hypotheses: c?.state.hypotheses ?? [], changed: [],
+      seconds: (Date.now() - t0) / 1000, usage: c ? spent(c) : emptyUsage(), usageByAgent: c?.usage ?? {}, ...extra,
+    };
     writeFileSync(resolve(runDir, "result.json"), JSON.stringify(res, null, 2));
     if (c) writeFileSync(resolve(runDir, "state.json"), JSON.stringify(c.state, null, 2));
     return res;
@@ -68,7 +81,8 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
   const rt = route(opts.task);
   if (rt.type !== "fix") return finish(undefined, "needs-human", `router: type=${rt.type} (${rt.reasons.join(", ")})`);
 
-  const c: Ctx = { work: prepareWorkdir(opts.src, runDir), runDir, models, state: newFixState(models.limits.maxCycles), task: opts.task };
+  const c: Ctx = { work: prepareWorkdir(opts.src, runDir), runDir, models, state: newFixState(models.limits.maxCycles), task: opts.task, usage: {} };
+  try {
   const { maxRetries } = models.limits;
   const vars = { title: opts.task.title, body: opts.task.body ?? "" };
 
@@ -89,11 +103,12 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
       audit(c, { step: "sonar-baseline", skipped: String((e as Error).message).slice(0, 300) });
     }
   } else audit(c, { step: "sonar-baseline", skipped: "SonarQube not UP" });
-  const sonarStatus: FixResult["sonar"] = sonarCfg ? "checked" : "skipped";
+  sonarStatus = sonarCfg ? "checked" : "skipped";
 
   // 2. reproduce: a new failing test, added without touching existing files
   let feedback = "";
   for (let attempt = 1; attempt <= maxRetries && !c.state.failingTest; attempt++) {
+    if (overBudget(c)) return finish(c, "escalated", `token budget exceeded while reproducing (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`);
     const preRepro = resolve(runDir, "pre-repro");
     saveCopy(c.work, preRepro);
     const s = step(c, "reproduce", "tester", { ...vars, feedback }, (p, before) => p.startsWith("test/") && !before.has(p));
@@ -116,6 +131,7 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
   const hFile = resolve(c.work, ".factory", "hypotheses.json");
   const preDir = resolve(runDir, "prepatch");
   while (c.state.cycles < c.state.maxCycles) {
+    if (overBudget(c)) return finish(c, "escalated", `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`);
     const rejected = c.state.hypotheses.filter((h) => h.status === "rejected");
     const rejectedText = rejected.map((h) => `- ${h.cause} (${h.evidence ?? "no evidence"})`).join("\n") || "none";
     const n = c.state.cycles + 1;
@@ -172,4 +188,8 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
     restore(preDir, c.work, p.changed, ["test/"]);
   }
   return finish(c, "escalated", `no verified fix after ${c.state.cycles} cycles; rejected: ${c.state.hypotheses.map((h) => h.cause).join(" | ")}`);
+  } catch (e) {
+    if (e instanceof ProviderError) return finish(c, "escalated", e.message);
+    throw e;
+  }
 }

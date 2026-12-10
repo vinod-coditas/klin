@@ -65,7 +65,8 @@ export function scan(workDir: string, projectKey: string, cfg: Cfg): { ok: boole
   );
   // a failed quality gate exits non-zero but the analysis still exists; only a missing analysis is a real failure
   const log = (r.stdout ?? "") + (r.stderr ?? "");
-  return { ok: r.status === 0 || /ANALYSIS SUCCESSFUL/.test(log), log: log.slice(-1500) };
+  const analysed = /ANALYSIS SUCCESSFUL|QUALITY GATE STATUS: (PASSED|FAILED)/.test(log);
+  return { ok: r.status === 0 || analysed, log: log.slice(-1500) };
 }
 
 // Pooled connections to Sonar occasionally arrive closed; retry a few times before giving up.

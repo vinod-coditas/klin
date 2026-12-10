@@ -1,9 +1,9 @@
 {
   "_note": "Placeholder: every tier points at a free model until the event-day provider/model is known. Change only this file.",
   "tiers": {
-    "cheap": "opencode/deepseek-v4.1-flash-free",
-    "mid": "opencode/deepseek-v4.1-flash-free",
-    "strong": "opencode/deepseek-v4.1-flash-free"
+    "cheap": "opencode/nemotron-3.5-lightning-free",
+    "mid": "opencode/nemotron-3.5-lightning-free",
+    "strong": "opencode/nemotron-3.5-lightning-free"
   },
   "agents": {
     "requirements": "mid",
@@ -18,5 +18,10 @@
     "scout": "mid",
     "judge": "strong"
   },
-  "limits": { "maxRetries": 3, "maxCycles": 2, "stepsPerAgent": 40 }
+  "limits": {
+    "maxRetries": 3,
+    "maxCycles": 2,
+    "stepsPerAgent": 40,
+    "maxTokensPerRun": 400000
+  }
 }
