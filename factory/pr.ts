@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { snapshotFiles } from "./files.ts";
+import { writePatch } from "./apply.ts";
 
 // PR description built from the run's own records (no model): what was asked, what changed, what proved it, what it cost.
 export interface Meta { kind: string; src: string; task: { title: string; body?: string } }
@@ -68,6 +69,7 @@ export function buildPr(runDir: string): string {
   out.push("## Cost", `- ${((u.input ?? 0) + (u.output ?? 0) + (u.reasoning ?? 0)).toLocaleString()} tokens (${(u.input ?? 0).toLocaleString()} in, ${(u.output ?? 0).toLocaleString()} out, ${(u.reasoning ?? 0).toLocaleString()} reasoning, ${(u.cacheRead ?? 0).toLocaleString()} cached), $${(u.cost ?? 0).toFixed(4)}, ${Math.round(res.seconds ?? 0)}s`);
   for (const [a, v] of Object.entries<any>(res.usageByAgent ?? {})) out.push(`  - ${a}: ${((v.input ?? 0) + (v.output ?? 0) + (v.reasoning ?? 0)).toLocaleString()} tokens`);
   out.push("", `<sub>Run: \`${basename(runDir)}\` · full audit in \`audit.jsonl\`</sub>`, "");
+  if (res.workDir && existsSync(res.workDir)) writePatch(runDir, meta.src, res.workDir);
   const md = out.join("\n");
   writeFileSync(resolve(runDir, "pr.md"), md);
   return md;

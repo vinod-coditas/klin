@@ -1,5 +1,5 @@
 import { appendFileSync, cpSync, readFileSync, rmSync } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { modelFor } from "./models.ts";
 import type { Models } from "./models.ts";
 import { addUsage, emptyUsage, totalTokens, renderPrompt, runAgent, ProviderError } from "./agent.ts";
@@ -41,7 +41,8 @@ export function step(
 // Copy of the workdir (without harness/scratch dirs) to roll a bad step back to.
 export function saveCopy(work: string, dest: string): void {
   rmSync(dest, { recursive: true, force: true });
-  cpSync(work, dest, { recursive: true, filter: (p) => !/[\\/](\.factory|\.opencode|node_modules)([\\/]|$)/.test(p) });
+  // Match against the path relative to the root: run folders live under .factory/, so testing the absolute path filtered out everything.
+  cpSync(work, dest, { recursive: true, filter: (p) => !/(^|[\\/])(\.factory|\.opencode|node_modules)([\\/]|$)/.test(relative(work, p)) });
 }
 
 // Sonar baseline for a run. Optional: if SonarQube is down or fails, the gate is skipped and the result says so.

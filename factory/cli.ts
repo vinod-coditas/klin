@@ -69,6 +69,14 @@ if (cmd === "pr" && arg) {
   console.log(buildPr(arg));
   process.exit(0);
 }
+if (cmd === "apply" && arg && process.argv[4]) {
+  const { applyRun } = await import("./apply.ts");
+  try {
+    const r = applyRun(arg, process.argv[4]);
+    console.log(`applied ${r.files} file(s) on branch ${r.branch} in ${process.argv[4]}; review with git diff, commit when happy`);
+    process.exit(0);
+  } catch (e) { console.error(`apply refused: ${(e as Error).message}`); process.exit(1); }
+}
 if (cmd === "build-adapters") {
   const { writeAdapters } = await import("./adapters.ts");
   console.log(writeAdapters().join("\n"));

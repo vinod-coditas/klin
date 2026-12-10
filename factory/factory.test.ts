@@ -264,6 +264,23 @@ test("standards: rules are scoped by step, injected into prompts, and duplicate 
   assert.match(renderPrompt("fix", "patch", { title: "t" }), /Engineering standards you must follow/); // shipped standards reach the real prompt
 });
 
+test("rollback copy: copies real files from a workdir that lives under .factory/, skipping scratch dirs", async () => {
+  const fs = await import("node:fs");
+  const { saveCopy } = await import("./runtime.ts");
+  const w = ".factory/test-runs/copy/work"; // deliberately under .factory, like every real run
+  fs.rmSync(".factory/test-runs/copy", { recursive: true, force: true });
+  fs.mkdirSync(`${w}/src`, { recursive: true });
+  fs.mkdirSync(`${w}/.factory`, { recursive: true });
+  fs.mkdirSync(`${w}/node_modules/x`, { recursive: true });
+  fs.writeFileSync(`${w}/src/a.ts`, "a");
+  fs.writeFileSync(`${w}/.factory/scratch.json`, "s");
+  fs.writeFileSync(`${w}/node_modules/x/i.js`, "n");
+  saveCopy(w, ".factory/test-runs/copy/saved");
+  assert.equal(fs.readFileSync(".factory/test-runs/copy/saved/src/a.ts", "utf8"), "a");
+  assert.equal(fs.existsSync(".factory/test-runs/copy/saved/.factory"), false);
+  assert.equal(fs.existsSync(".factory/test-runs/copy/saved/node_modules"), false);
+});
+
 test("models: a UTF-8 BOM in models.json does not break loading", async () => {
   const { writeFileSync, mkdirSync } = await import("node:fs");
   mkdirSync(".factory/test-runs", { recursive: true });

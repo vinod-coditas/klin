@@ -50,6 +50,34 @@ test("feature flow: red then green then final gate completes and counts the new 
   assert.match(md, /Unit u1: tests failed before coding \(2\) as required/);
   assert.match(md, /Regression gate: clean/);
   assert.doesNotMatch(md, /\.factory/); // scratch files are not part of the change
+
+  // the verified change can be put on a branch of a real repo, and only a clean repo accepts it
+  const { spawnSync } = await import("node:child_process");
+  const { cpSync, rmSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { applyRun } = await import("./apply.ts");
+  const repo = `${ROOT}/target-repo`;
+  rmSync(repo, { recursive: true, force: true });
+  cpSync(SRC, repo, { recursive: true });
+  const g = (...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", ...a], { cwd: repo, encoding: "utf8" });
+  g("init", "-q"); g("add", "-A"); g("commit", "-q", "-m", "init");
+  const patch = readFileSync(`${r.runDir}/patch.diff`, "utf8");
+  assert.match(patch, /^diff --git a\/src\/coupon\.ts b\/src\/coupon\.ts/m);
+  assert.doesNotMatch(patch, /\.factory|\.opencode/);
+  writeFileSync(`${repo}/dirty.txt`, "x");
+  assert.throws(() => applyRun(r.runDir, repo), /uncommitted changes/);
+  rmSync(`${repo}/dirty.txt`);
+  const a = applyRun(r.runDir, repo);
+  assert.match(a.branch, /^factory\/feature-/);
+  assert.equal(a.files, 2);
+  assert.match(readFileSync(`${repo}/src/coupon.ts`, "utf8"), /applyCouponOn/);
+  assert.match(g("rev-parse", "--abbrev-ref", "HEAD").stdout, /factory\/feature-/);
+});
+
+test("apply: a run that did not succeed is refused", async () => {
+  const { applyRun } = await import("./apply.ts");
+  script({ spec: SPEC, plan: (o) => w(o, ".factory/plan.json", "[]") });
+  const r = await run();
+  assert.throws(() => applyRun(r.runDir, "."), /only verified runs can be applied/);
 });
 
 test("feature flow: tests that already pass (never red) are rejected", async () => {
