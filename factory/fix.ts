@@ -64,9 +64,10 @@ export function regressionDiff(before: Snapshot, after: Snapshot, reproId: strin
   const beforeFailed = new Set(before.failed);
   const newlyFailing = after.failed.filter((t) => !beforeFailed.has(t) && !flaky.has(t));
   const afterFailed = new Set(after.failed);
-  const fixed = before.failed.filter((t) => !afterFailed.has(t) && !flaky.has(t));
+  const reproPasses = after.passed.includes(reproId) && !afterFailed.has(reproId);
+  // the repro test is new, so it is not in before.failed; count it as fixed when it now passes
+  const fixed = [...new Set([...before.failed, ...(reproPasses ? [reproId] : [])])].filter((t) => !afterFailed.has(t) && !flaky.has(t));
   const beforeSonar = new Set(before.sonarIssues);
   const newSonarIssues = after.sonarIssues.filter((k) => !beforeSonar.has(k));
-  const reproPasses = after.passed.includes(reproId) && !afterFailed.has(reproId);
   return { ok: reproPasses && newlyFailing.length === 0 && newSonarIssues.length === 0, fixed, newlyFailing, newSonarIssues, reproPasses };
 }

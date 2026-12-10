@@ -16,6 +16,7 @@ export interface FixResult {
   status: "fixed" | "escalated" | "needs-human";
   reason?: string;
   runDir: string;
+  workDir?: string;
   cycles: number;
   hypotheses: Hypothesis[];
   diff?: Diff;
@@ -56,7 +57,7 @@ export function runFix(opts: { src: string; task: Task; modelsPath?: string; run
   const runDir = resolve(opts.runRoot ?? ".factory/runs", `fix-${Date.now()}`);
   mkdirSync(runDir, { recursive: true });
   const finish = (c: Ctx | undefined, status: FixResult["status"], reason: string | undefined, extra: Partial<FixResult> = {}): FixResult => {
-    const res: FixResult = { status, reason, runDir, cycles: c?.state.cycles ?? 0, hypotheses: c?.state.hypotheses ?? [], changed: [], seconds: (Date.now() - t0) / 1000, ...extra };
+    const res: FixResult = { status, reason, runDir, workDir: c?.work, cycles: c?.state.cycles ?? 0, hypotheses: c?.state.hypotheses ?? [], changed: [], seconds: (Date.now() - t0) / 1000, ...extra };
     writeFileSync(resolve(runDir, "result.json"), JSON.stringify(res, null, 2));
     if (c) writeFileSync(resolve(runDir, "state.json"), JSON.stringify(c.state, null, 2));
     return res;

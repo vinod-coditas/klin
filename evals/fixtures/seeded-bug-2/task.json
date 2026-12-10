@@ -1,0 +1,4 @@
+{
+  "title": "Lowercase coupon codes are ignored at checkout",
+  "body": "A customer typed save10 instead of SAVE10 and got no discount. Coupon codes should work in any letter case."
+}

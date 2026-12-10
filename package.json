@@ -10,7 +10,8 @@
     "doctor": "node --experimental-strip-types factory/cli.ts doctor",
     "test": "node --experimental-strip-types --test factory/factory.test.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "fix": "node --experimental-strip-types factory/cli.ts fix"
+    "fix": "node --experimental-strip-types factory/cli.ts fix",
+    "eval": "node --experimental-strip-types factory/cli.ts eval"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

@@ -1,0 +1,5 @@
+{
+  "type": "fix",
+  "rootCause": { "file": "src/coupon.ts", "symbol": "applyCoupon", "summary": "code lookup is case-sensitive; isValidCode shares the problem" },
+  "mustStillPass": ["valid coupon reduces the total", "unknown coupon leaves the total unchanged", "surrounding spaces are ignored", "isValidCode recognises known codes", "percentOff computes a percentage"]
+}

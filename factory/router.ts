@@ -13,7 +13,7 @@ export interface Route {
 
 const PATTERNS: Record<TaskType, { re: RegExp; weight: number }> = {
   fix: {
-    re: /\b(fix(es|ed)?|bugs?|crash(es|ed)?|errors?|exceptions?|regressions?|broken|fail(s|ed|ing|ure)?|not (working|applied|updated|shown|saved|sent|found|respected)|(does|do|did|is|are)(n't| not)|never|instead of|wrongly|unexpected(ly)?|off[- ]by[- ]one|incorrect|wrong|stack ?trace)\b/gi,
+    re: /\b(fix(es|ed)?|bugs?|crash(es|ed)?|errors?|exceptions?|regressions?|broken|fail(s|ed|ing|ure)?|not (working|applied|updated|shown|saved|sent|found|respected)|(does|do|did|is|are)(n't| not)|never|ignored|missing|instead of|wrongly|unexpected(ly)?|off[- ]by[- ]one|incorrect|wrong|stack ?trace)\b/gi,
     weight: 1,
   },
   chore: {

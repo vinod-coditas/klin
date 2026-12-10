@@ -41,5 +41,11 @@ if (cmd === "fix" && arg) {
   console.log(JSON.stringify({ ...r, hypotheses: r.hypotheses.map((h) => `${h.id} ${h.status}: ${h.cause}`) }, null, 2));
   process.exit(r.status === "fixed" ? 0 : 1);
 }
-console.error("usage: factory <doctor | baseline <dir> | fix <fixtureDir>>");
+if (cmd === "eval") {
+  const { evalAll, table } = await import("./evalrun.ts");
+  const scores = evalAll("evals/fixtures", arg);
+  console.log(table(scores));
+  process.exit(scores.every((s) => s.pass) ? 0 : 1);
+}
+console.error("usage: factory <doctor | baseline <dir> | fix <fixtureDir> | eval [fixtureName]>");
 process.exit(2);

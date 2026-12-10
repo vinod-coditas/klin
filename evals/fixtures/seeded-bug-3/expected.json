@@ -1,0 +1,5 @@
+{
+  "type": "fix",
+  "rootCause": { "file": "src/paginate.ts", "symbol": "totalPages", "summary": "uses Math.floor instead of Math.ceil" },
+  "mustStillPass": ["first page of an exact multiple", "hasNext is true before the last page", "totalPages for an exact multiple", "titles are upper-cased"]
+}
