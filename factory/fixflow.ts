@@ -1,18 +1,18 @@
-import { appendFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { route } from "./router.ts";
 import type { Task } from "./router.ts";
-import { loadModels, modelFor } from "./models.ts";
-import type { Models } from "./models.ts";
+import { loadModels } from "./models.ts";
 import { newFixState, canPatch, recordPatch, onVerifyFailed, regressionDiff } from "./fix.ts";
 import type { FixState, Hypothesis, Diff } from "./fix.ts";
 import { prepareWorkdir } from "./sandbox.ts";
 import { baseline, runTests } from "./tests.ts";
-import { renderPrompt, runAgent, addUsage, emptyUsage, totalTokens, ProviderError } from "./agent.ts";
+import { emptyUsage, totalTokens, ProviderError } from "./agent.ts";
 import type { Usage } from "./agent.ts";
-import { snapshotFiles, changedPaths, violations, restore } from "./files.ts";
-import { phaseAllows } from "./guard.ts";
+import { snapshotFiles, changedPaths, restore } from "./files.ts";
 import { analyze, setup, sonarUp } from "./sonar.ts";
+import { audit, overBudget, readJson, saveCopy, spent, step as rtStep } from "./runtime.ts";
+import type { BaseCtx } from "./runtime.ts";
 
 export interface FixResult {
   status: "fixed" | "escalated" | "needs-human";
@@ -29,38 +29,10 @@ export interface FixResult {
   usageByAgent: Record<string, Usage>;
 }
 
-interface Ctx { work: string; runDir: string; models: Models; state: FixState; task: Task; usage: Record<string, Usage> }
+interface Ctx extends BaseCtx { state: FixState }
 
-const spent = (c: Ctx): Usage => Object.values(c.usage).reduce(addUsage, emptyUsage());
-const overBudget = (c: Ctx): boolean => totalTokens(spent(c)) > c.models.limits.maxTokensPerRun;
-
-function audit(c: Ctx, e: Record<string, unknown>): void {
-  appendFileSync(resolve(c.runDir, "audit.jsonl"), JSON.stringify({ ts: new Date().toISOString(), actor: "orchestrator", ...e }) + "\n");
-}
-
-// Runs one agent step and enforces, after the fact, that it only touched what the phase allows.
-function step(c: Ctx, phase: string, agent: string, vars: Record<string, string>, extraAllowed?: (p: string, before: Map<string, string>) => boolean) {
-  const before = snapshotFiles(c.work);
-  const t0 = Date.now();
-  const r = runAgent({ dir: c.work, phase, model: modelFor(c.models, agent), prompt: renderPrompt("fix", phase, vars) });
-  const changed = changedPaths(before, snapshotFiles(c.work));
-  const bad = violations(changed, (p) => (extraAllowed ? extraAllowed(p, before) : phaseAllows(phase, p)));
-  c.usage[agent] = addUsage(c.usage[agent] ?? emptyUsage(), r.usage);
-  audit(c, { step: phase, agent, model: modelFor(c.models, agent), code: r.code, seconds: (Date.now() - t0) / 1000, usage: r.usage, changed, violations: bad, reply: r.text.slice(-300), providerError: r.providerError, stderr: r.code ? r.stderr.slice(-300) : undefined });
-  // A provider failure (quota, auth, outage) is not a bad hypothesis: stop and tell the human, do not burn retries.
-  if (r.providerError) throw new ProviderError(`model provider error in step ${phase}: ${r.providerError}`);
-  return { r, changed, bad, before };
-}
-
-// Copy of the workdir (without harness/scratch dirs) to roll a bad step back to.
-function saveCopy(work: string, dest: string): void {
-  rmSync(dest, { recursive: true, force: true });
-  cpSync(work, dest, { recursive: true, filter: (p) => !/[\\/](\.factory|\.opencode|node_modules)([\\/]|$)/.test(p) });
-}
-
-const readJson = <T>(path: string): T | undefined => {
-  try { return JSON.parse(readFileSync(path, "utf8")) as T; } catch { return undefined; }
-};
+const step = (c: Ctx, phase: string, agent: string, vars: Record<string, string>, extraAllowed?: (p: string, before: Map<string, string>) => boolean) =>
+  rtStep(c, "fix", phase, agent, vars, extraAllowed);
 
 export async function runFix(opts: { src: string; task: Task; modelsPath?: string; runRoot?: string }): Promise<FixResult> {
   const t0 = Date.now();

@@ -1,0 +1,4 @@
+{
+  "title": "Add coupon expiry support",
+  "body": "Coupons should be able to have an expiry date. Add a function applyCouponOn(total, code, date) in src/coupon.ts that behaves like applyCoupon but only applies the discount when the coupon is still valid on the given date. SAVE10 is valid through 2026-12-31, SAVE25 through 2026-06-30, HALF through 2026-03-31. A coupon is valid on its expiry date itself. Expired codes leave the total unchanged. Dates are ISO strings (YYYY-MM-DD). Keep applyCoupon and isValidCode working as they do today."
+}

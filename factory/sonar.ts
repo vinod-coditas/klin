@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 const BASE = process.env.SONAR_URL ?? "http://127.0.0.1:9000";
 const CFG = ".factory/sonar.json"; // gitignored; holds the admin password and an API token
 
-interface Cfg { password: string; token: string }
+export interface Cfg { password: string; token: string }
 
 export function loadCfg(): Cfg | undefined {
   return existsSync(CFG) ? (JSON.parse(readFileSync(CFG, "utf8")) as Cfg) : undefined;

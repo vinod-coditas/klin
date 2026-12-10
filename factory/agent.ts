@@ -46,7 +46,14 @@ export function parseRun(stdout: string): { usage: Usage; text: string; provider
 }
 
 // One OpenCode run inside the sandbox. `phase` selects the guard's edit rules.
-export function runAgent(o: { dir: string; phase: string; model: string; prompt: string; timeoutMs?: number }): RunResult & { usage: Usage; text: string; providerError?: string } {
+export type AgentCall = { dir: string; phase: string; model: string; prompt: string; timeoutMs?: number };
+export type AgentOut = RunResult & { usage: Usage; text: string; providerError?: string };
+// Test seam: orchestrator tests swap in a scripted agent so workflow checks run without a model.
+let override: ((o: AgentCall) => AgentOut) | undefined;
+export const setAgentRunner = (f: typeof override): void => { override = f; };
+
+export function runAgent(o: AgentCall): AgentOut {
+  if (override) return override(o);
   const r = dockerRun({
     dir: o.dir,
     env: { FACTORY_PHASE: o.phase },

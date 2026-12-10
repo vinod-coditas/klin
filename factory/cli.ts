@@ -55,6 +55,13 @@ if (cmd === "sonar-selftest") {
   console.log(JSON.stringify(r, null, 2));
   process.exit(r.cleanOk && r.sloppyBlocked ? 0 : 1);
 }
+if (cmd === "feature" && arg) {
+  const { runFeature } = await import("./featureflow.ts");
+  const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
+  const r = await runFeature({ src: arg, task, auto: process.argv.includes("--auto") });
+  console.log(JSON.stringify({ ...r, units: r.units.map((u) => `${u.id} ${u.status ?? "pending"}: ${u.title}`) }, null, 2));
+  process.exit(r.status === "done" ? 0 : 1);
+}
 if (cmd === "eval") {
   const { evalAll, table } = await import("./evalrun.ts");
   const scores = await evalAll("evals/fixtures", arg);

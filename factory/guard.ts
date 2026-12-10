@@ -18,6 +18,11 @@ const EDIT_RULES: Record<string, (p: string) => boolean> = {
   hypothesize: (p) => p.startsWith(".factory/"),
   "test-hypotheses": (p) => p.startsWith(".factory/"),
   patch: (p) => !p.startsWith("test/"),
+  // feature workflow
+  spec: (p) => p.startsWith(".factory/"),
+  plan: (p) => p.startsWith(".factory/"),
+  "unit-test": (p) => p.startsWith("test/"),
+  "unit-code": (p) => !p.startsWith("test/"),
 };
 
 // Used by the post-step file sensor, so the hook and the sensor share one rule table.
