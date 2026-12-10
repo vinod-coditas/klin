@@ -27,7 +27,19 @@ function doctor(): number {
   return checks.every((c) => c.ok) ? 0 : 1;
 }
 
-const [cmd] = process.argv.slice(2);
+const [cmd, arg] = process.argv.slice(2);
 if (cmd === "doctor") process.exit(doctor());
-console.error("usage: factory <doctor>");
+if (cmd === "baseline" && arg) {
+  const { baseline } = await import("./tests.ts");
+  console.log(JSON.stringify(baseline(arg), null, 2));
+  process.exit(0);
+}
+if (cmd === "fix" && arg) {
+  const { runFix } = await import("./fixflow.ts");
+  const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
+  const r = runFix({ src: arg, task });
+  console.log(JSON.stringify({ ...r, hypotheses: r.hypotheses.map((h) => `${h.id} ${h.status}: ${h.cause}`) }, null, 2));
+  process.exit(r.status === "fixed" ? 0 : 1);
+}
+console.error("usage: factory <doctor | baseline <dir> | fix <fixtureDir>>");
 process.exit(2);

@@ -1,0 +1,46 @@
+// Pure guard decisions. The OpenCode plugin is a thin wrapper that calls decide(); sensors in files.ts back it up.
+export interface Decision { deny: boolean; message?: string }
+
+const DENY_SHELL: [RegExp, string][] = [
+  [/\bgit\s+(push|remote|config)\b/, "git push/remote/config is not allowed in the sandbox"],
+  [/\bsudo\b/, "sudo is not allowed"],
+  [/\b(curl|wget)\b[^|]*\|\s*(sh|bash)\b/, "piping downloads into a shell is not allowed"],
+  [/\brm\s+-\w*r\w*f?\s+(\/|~|\$HOME)(\s|$)/, "recursive delete of root/home is not allowed"],
+  [/\bdocker\b/, "docker is not available to agents"],
+  [/(^|\s)(\.\.\/){2,}/, "paths escaping the workspace are not allowed"],
+];
+
+const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\/work\//, "").replace(/^\.\//, "");
+
+// phase -> which paths an edit may touch
+const EDIT_RULES: Record<string, (p: string) => boolean> = {
+  reproduce: (p) => p.startsWith("test/"),
+  hypothesize: (p) => p.startsWith(".factory/"),
+  "test-hypotheses": (p) => p.startsWith(".factory/"),
+  patch: (p) => !p.startsWith("test/"),
+};
+
+// Used by the post-step file sensor, so the hook and the sensor share one rule table.
+export const phaseAllows = (phase: string, path: string): boolean => EDIT_RULES[phase]?.(norm(path)) ?? true;
+
+export function decide(phase: string, action: string, resources: string[]): Decision {
+  const paths = resources.map(norm);
+  if (action === "shell") {
+    for (const [re, message] of DENY_SHELL) if (resources.some((r) => re.test(r))) return { deny: true, message };
+    return { deny: false };
+  }
+  if (action === "read" && paths.some((p) => /(^|\/)\.env(\.|$)/.test(p))) {
+    return { deny: true, message: "reading .env files is not allowed" };
+  }
+  if (action === "edit") {
+    if (paths.some((p) => p.startsWith(".opencode/") || p === "AGENTS.md" || /(^|\/)\.env(\.|$)/.test(p))) {
+      return { deny: true, message: "harness and secret files are read-only" };
+    }
+    const allowed = EDIT_RULES[phase];
+    if (allowed) {
+      const bad = paths.find((p) => !allowed(p));
+      if (bad) return { deny: true, message: `phase "${phase}" may not edit ${bad}` };
+    }
+  }
+  return { deny: false };
+}

@@ -1,0 +1,4 @@
+{
+  "title": "Bulk discount not applied for an order of exactly 10 items",
+  "body": "Customers ordering exactly 10 units of one item are charged full price. The docs say 10 or more items get 10% off. Orders of 11 or more are discounted correctly."
+}

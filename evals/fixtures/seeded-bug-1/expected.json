@@ -1,0 +1,5 @@
+{
+  "type": "fix",
+  "rootCause": { "file": "src/price.ts", "symbol": "lineTotal", "summary": "uses qty > BULK_THRESHOLD instead of >=" },
+  "mustStillPass": ["small order has no discount", "large order gets bulk discount", "cart total sums lines", "describe lists items"]
+}

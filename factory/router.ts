@@ -13,11 +13,11 @@ export interface Route {
 
 const PATTERNS: Record<TaskType, { re: RegExp; weight: number }> = {
   fix: {
-    re: /\b(fix(es|ed)?|bugs?|crash(es|ed)?|errors?|exceptions?|regressions?|broken|fail(s|ed|ing|ure)?|not working|incorrect|wrong|stack ?trace)\b/gi,
+    re: /\b(fix(es|ed)?|bugs?|crash(es|ed)?|errors?|exceptions?|regressions?|broken|fail(s|ed|ing|ure)?|not (working|applied|updated|shown|saved|sent|found|respected)|(does|do|did|is|are)(n't| not)|never|instead of|wrongly|unexpected(ly)?|off[- ]by[- ]one|incorrect|wrong|stack ?trace)\b/gi,
     weight: 1,
   },
   chore: {
-    re: /\b(refactor(ing)?|rename|clean ?up|bump|upgrade|dependenc(y|ies)|docs?|documentation|lint|typos?)\b/gi,
+    re: /\b(refactor(ing)?|rename|clean ?up|bump|upgrade|dependenc(y|ies)|documentation|readme|lint|typos?)\b/gi,
     weight: 1,
   },
   "new-project": {
