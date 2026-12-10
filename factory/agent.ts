@@ -59,6 +59,7 @@ export function runAgent(o: AgentCall): AgentOut {
   const r = dockerRun({
     dir: o.dir,
     env: { FACTORY_PHASE: o.phase },
+    network: "proxy", // the model API is the only thing an agent may reach, via the allowlist proxy
     timeoutMs: o.timeoutMs ?? 600_000,
     args: ["run", "--standalone", "--auto", "--format", "json", "--model", o.model, o.prompt],
   });

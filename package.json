@@ -9,6 +9,7 @@
   "scripts": {
     "doctor": "node --experimental-strip-types factory/cli.ts doctor",
     "test": "node --experimental-strip-types --test factory/factory.test.ts",
+    "test:egress": "node --experimental-strip-types --test factory/egress.test.ts",
     "test:feature": "node --experimental-strip-types --test factory/feature.test.ts",
     "typecheck": "tsc -p tsconfig.json",
     "feature": "node --experimental-strip-types factory/cli.ts feature",
@@ -25,6 +26,7 @@
     "typescript": "^5.9.3"
   }
 }
+
 
 
 

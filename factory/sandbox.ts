@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
 export const IMAGE = "factory-agent:dev";
@@ -8,20 +9,61 @@ const PASSTHROUGH_ENV = ["OPENROUTER_API_KEY", "OPENAI_API_KEY"];
 
 export interface RunResult { code: number; stdout: string; stderr: string }
 
+const NET = "factory-agent-net"; // --internal: no route to the outside
+const PROXY = "factory-egress";
+const PROXY_URL = `http://${PROXY}:3128`;
+const docker = (args: string[]) => spawnSync("docker", args, { encoding: "utf8" });
+let egressReady = false;
+
+// Starts (or restarts when egress.json changed) the allowlist proxy and the internal network. Fail closed: throws if it cannot.
+export function ensureEgress(): void {
+  if (egressReady) return;
+  const allow = readFileSync(resolve("egress.json"));
+  const hash = createHash("sha1").update(allow).digest("hex").slice(0, 12);
+  if (docker(["network", "inspect", NET]).status !== 0) {
+    const n = docker(["network", "create", "--internal", NET]);
+    if (n.status !== 0) throw new Error(`egress: cannot create network: ${n.stderr.trim()}`);
+  }
+  const cur = docker(["inspect", "-f", "{{.State.Running}} {{index .Config.Labels \"factory.allow\"}}", PROXY]);
+  if (cur.status !== 0 || cur.stdout.trim() !== `true ${hash}`) {
+    docker(["rm", "-f", PROXY]);
+    const r = docker([
+      "run", "-d", "--name", PROXY, "--label", `factory.allow=${hash}`,
+      "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "256m", "--pids-limit", "128",
+      "-v", `${resolve("factory/egress.ts")}:/srv/egress.ts:ro`, "-v", `${resolve("egress.json")}:/srv/egress.json:ro`,
+      "--entrypoint", "node", IMAGE, "--experimental-strip-types", "/srv/egress.ts", "3128", "/srv/egress.json",
+    ]); // starts on the default bridge (has internet); then also joins the internal network
+    if (r.status !== 0) throw new Error(`egress: cannot start proxy: ${r.stderr.trim()}`);
+    const c = docker(["network", "connect", NET, PROXY]);
+    if (c.status !== 0) throw new Error(`egress: cannot attach proxy to ${NET}: ${c.stderr.trim()}`);
+    for (let i = 0; i < 40; i++) { // wait for readiness
+      if (docker(["logs", PROXY]).stdout.includes('"listening"')) break;
+      spawnSync("node", ["-e", "setTimeout(()=>{},250)"]);
+    }
+  }
+  egressReady = true;
+}
+
 // Hardened one-shot container: only `dir` is mounted, no caps, no privilege escalation, bounded memory/pids.
-// ponytail: network is open (Docker cannot filter by domain); add an allowlist proxy on an internal network.
+// network "proxy": internal network + allowlist proxy (agents that call a model). "none": no network at all (test runs).
 export function dockerRun(opts: {
-  dir: string; args: string[]; entrypoint?: string; timeoutMs?: number; env?: Record<string, string>;
+  dir: string; args: string[]; entrypoint?: string; timeoutMs?: number; env?: Record<string, string>; network?: "proxy" | "none";
 }): RunResult {
+  const network = opts.network ?? "none"; // default deny: a caller must ask for network access
+  if (network === "proxy") ensureEgress();
+  const proxyEnv = network === "proxy"
+    ? { HTTPS_PROXY: PROXY_URL, HTTP_PROXY: PROXY_URL, https_proxy: PROXY_URL, http_proxy: PROXY_URL, NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1" }
+    : {};
   const env = [
     ...PASSTHROUGH_ENV.filter((n) => process.env[n]).flatMap((n) => ["-e", n]),
-    ...Object.entries(opts.env ?? {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]), // non-secret values only
+    ...Object.entries({ ...opts.env, ...proxyEnv }).flatMap(([k, v]) => ["-e", `${k}=${v}`]), // non-secret values only
   ];
   const args = [
     "run", "--rm",
     "-v", `${resolve(opts.dir)}:/work`,
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--memory", "2g", "--pids-limit", "256",
+    "--network", network === "proxy" ? NET : "none",
     ...env,
     ...(opts.entrypoint ? ["--entrypoint", opts.entrypoint] : []),
     IMAGE, ...opts.args,

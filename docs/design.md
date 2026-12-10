@@ -86,7 +86,12 @@ Built but not exercised by a real run: run/monitor board (`factory ui`), adapter
 - Fixtures are small and single-file; one model both proposes and confirms a hypothesis. Results are single runs, not rates.
 - Router: rules alone scored 4/18 on an untuned held-out set (30/33 on the set they were tuned on). The model fallback
   is the answer; its held-out score is not yet measured (`npm run eval:router -- evals/router/heldout.json --llm`).
-- Network from the container is open (no egress allowlist yet). Work happens on a copy, not a git worktree.
+- Egress: agent containers have no direct route out. They sit on a Docker `--internal` network and reach only hosts in
+  `egress.json` through an allowlist proxy (HTTPS CONNECT on 443, every decision logged: `docker logs factory-egress`);
+  test runs get no network at all. Verified live (allowed host tunnels, other host 403, direct IP unreachable) and with
+  a real OpenCode call. The event-day provider host MUST be added to `egress.json`. This limits where code can be sent;
+  it does not stop an agent sending code to an allowlisted host, and the proxy does not inspect content.
+- Work happens on a copy, not a git worktree.
 - A rollback-copy bug (empty copies) existed in earlier commits and was fixed in `8a6306d`.
 - Standards in `standards/` are placeholders until Coditas provides the real ones.
 - Free-model quotas limit testing; cost figures are 0 for free models.
@@ -94,6 +99,6 @@ Built but not exercised by a real run: run/monitor board (`factory ui`), adapter
 ## Open items
 - Coditas standards and build process (to be provided).
 - Event-day model/provider; demo stack and brownfield repo. Then: run the feature fixture and the router `--llm` eval.
-- Egress allowlist proxy; git worktree per task; harder fixtures (multi-file, flaky, misleading symptoms).
+- Add the event-day provider host to `egress.json`; git worktree per task; harder fixtures (multi-file, flaky, misleading symptoms).
 - Codebase scout / design-pattern detection; per-agent rubric evals; chore and new-project workflows.
 - Verify SonarQube Community Build license and language coverage for the demo stack; Floorplan unattended mode.
