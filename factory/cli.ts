@@ -37,13 +37,21 @@ if (cmd === "baseline" && arg) {
 if (cmd === "fix" && arg) {
   const { runFix } = await import("./fixflow.ts");
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
-  const r = runFix({ src: arg, task });
+  const r = await runFix({ src: arg, task });
   console.log(JSON.stringify({ ...r, hypotheses: r.hypotheses.map((h) => `${h.id} ${h.status}: ${h.cause}`) }, null, 2));
   process.exit(r.status === "fixed" ? 0 : 1);
 }
+if (cmd === "sonar-check" && arg) {
+  const s = await import("./sonar.ts");
+  if (!(await s.sonarUp())) { console.error("SonarQube is not UP at 127.0.0.1:9000"); process.exit(1); }
+  const cfg = await s.setup();
+  const found = await s.analyze(arg, `check-${Date.now()}`, cfg);
+  console.log(JSON.stringify(found, null, 2));
+  process.exit(0);
+}
 if (cmd === "eval") {
   const { evalAll, table } = await import("./evalrun.ts");
-  const scores = evalAll("evals/fixtures", arg);
+  const scores = await evalAll("evals/fixtures", arg);
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : 1);
 }

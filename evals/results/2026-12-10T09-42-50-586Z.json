@@ -1,0 +1,38 @@
+[
+  {
+    "fixture": "seeded-bug-1",
+    "routed": true,
+    "fixed": true,
+    "rootCauseFile": true,
+    "rootCauseNamed": true,
+    "noRegression": true,
+    "sonar": "checked",
+    "cycles": 0,
+    "seconds": 137.16,
+    "pass": true
+  },
+  {
+    "fixture": "seeded-bug-2",
+    "routed": true,
+    "fixed": true,
+    "rootCauseFile": true,
+    "rootCauseNamed": true,
+    "noRegression": true,
+    "sonar": "checked",
+    "cycles": 0,
+    "seconds": 114.294,
+    "pass": true
+  },
+  {
+    "fixture": "seeded-bug-3",
+    "routed": true,
+    "fixed": true,
+    "rootCauseFile": true,
+    "rootCauseNamed": true,
+    "noRegression": true,
+    "sonar": "checked",
+    "cycles": 0,
+    "seconds": 133.242,
+    "pass": true
+  }
+]

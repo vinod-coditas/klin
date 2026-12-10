@@ -11,12 +11,14 @@ import { baseline, runTests } from "./tests.ts";
 import { renderPrompt, runAgent } from "./agent.ts";
 import { snapshotFiles, changedPaths, violations, restore } from "./files.ts";
 import { phaseAllows } from "./guard.ts";
+import { analyze, setup, sonarUp } from "./sonar.ts";
 
 export interface FixResult {
   status: "fixed" | "escalated" | "needs-human";
   reason?: string;
   runDir: string;
   workDir?: string;
+  sonar?: "checked" | "skipped"; // skipped = SonarQube unavailable, so the Sonar part of the gate did not run
   cycles: number;
   hypotheses: Hypothesis[];
   diff?: Diff;
@@ -51,13 +53,13 @@ const readJson = <T>(path: string): T | undefined => {
   try { return JSON.parse(readFileSync(path, "utf8")) as T; } catch { return undefined; }
 };
 
-export function runFix(opts: { src: string; task: Task; modelsPath?: string; runRoot?: string }): FixResult {
+export async function runFix(opts: { src: string; task: Task; modelsPath?: string; runRoot?: string }): Promise<FixResult> {
   const t0 = Date.now();
   const models = loadModels(opts.modelsPath);
   const runDir = resolve(opts.runRoot ?? ".factory/runs", `fix-${Date.now()}`);
   mkdirSync(runDir, { recursive: true });
   const finish = (c: Ctx | undefined, status: FixResult["status"], reason: string | undefined, extra: Partial<FixResult> = {}): FixResult => {
-    const res: FixResult = { status, reason, runDir, workDir: c?.work, cycles: c?.state.cycles ?? 0, hypotheses: c?.state.hypotheses ?? [], changed: [], seconds: (Date.now() - t0) / 1000, ...extra };
+    const res: FixResult = { status, reason, runDir, workDir: c?.work, sonar: sonarStatus, cycles: c?.state.cycles ?? 0, hypotheses: c?.state.hypotheses ?? [], changed: [], seconds: (Date.now() - t0) / 1000, ...extra };
     writeFileSync(resolve(runDir, "result.json"), JSON.stringify(res, null, 2));
     if (c) writeFileSync(resolve(runDir, "state.json"), JSON.stringify(c.state, null, 2));
     return res;
@@ -73,6 +75,21 @@ export function runFix(opts: { src: string; task: Task; modelsPath?: string; run
   // 1. baseline
   c.state.baseline = baseline(c.work);
   audit(c, { step: "baseline", passed: c.state.baseline.passed.length, failed: c.state.baseline.failed, flaky: c.state.baseline.flaky });
+
+  // Sonar baseline (optional: if SonarQube is down the gate is skipped and the result says so)
+  const sonarKey = `fix-${runDir.split(/[\\/]/).pop()}`;
+  let sonarCfg: Awaited<ReturnType<typeof setup>> | undefined;
+  if (await sonarUp()) {
+    try {
+      sonarCfg = await setup();
+      c.state.baseline.sonarIssues = (await analyze(c.work, sonarKey, sonarCfg)).map((i) => i.key);
+      audit(c, { step: "sonar-baseline", issues: c.state.baseline.sonarIssues.length });
+    } catch (e) {
+      sonarCfg = undefined;
+      audit(c, { step: "sonar-baseline", skipped: String((e as Error).message).slice(0, 300) });
+    }
+  } else audit(c, { step: "sonar-baseline", skipped: "SonarQube not UP" });
+  const sonarStatus: FixResult["sonar"] = sonarCfg ? "checked" : "skipped";
 
   // 2. reproduce: a new failing test, added without touching existing files
   let feedback = "";
@@ -133,12 +150,24 @@ export function runFix(opts: { src: string; task: Task; modelsPath?: string; run
     recordPatch(c.state);
 
     const after = runTests(c.work);
-    const afterSnap = { passed: after.passed, failed: after.failed, flaky: c.state.baseline!.flaky, sonarIssues: [] as string[] };
+    let afterSonar: { key: string; rule: string; where: string; message: string }[] = [];
+    if (sonarCfg) {
+      try {
+        afterSonar = await analyze(c.work, sonarKey, sonarCfg);
+      } catch (e) {
+        // fail closed: an unverifiable fix is escalated to a human, not passed
+        audit(c, { step: "sonar-verify", error: String((e as Error).message).slice(0, 300) });
+        return finish(c, "escalated", `Sonar gate could not run after the patch: ${String((e as Error).message).slice(0, 200)}`, { changed: p.changed });
+      }
+    }
+    const afterSnap = { passed: after.passed, failed: after.failed, flaky: c.state.baseline!.flaky, sonarIssues: afterSonar.map((i) => i.key) };
     const diff = regressionDiff(c.state.baseline!, afterSnap, failingTest);
-    audit(c, { step: "regression-diff", ...diff, patchViolations: p.bad });
+    const newSonar = afterSonar.filter((i) => diff.newSonarIssues.includes(i.key)).map((i) => `${i.rule} ${i.where} ${i.message}`);
+    audit(c, { step: "regression-diff", ...diff, newSonar, patchViolations: p.bad });
     if (diff.ok && !p.bad.length) {
       return finish(c, "fixed", undefined, { diff, changed: p.changed });
     }
+    if (newSonar.length) c.state.hypotheses.find((x) => x.id === h.id)!.evidence += `\nsonar: ${newSonar.join("; ")}`;
     onVerifyFailed(c.state, p.bad.length ? `patch touched forbidden files: ${p.bad.join(", ")}` : `newly failing: ${diff.newlyFailing.join(", ") || "none"}; repro passes: ${diff.reproPasses}`);
     restore(preDir, c.work, p.changed, ["test/"]);
   }
