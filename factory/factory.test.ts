@@ -210,6 +210,23 @@ test("models: shipped models.json is valid and resolves every agent", () => {
   assert.throws(() => modelFor(m, "nope"), /unknown agent/);
 });
 
+test("ui: runs are read from run folders into board columns", async () => {
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { listRuns } = await import("./ui.ts");
+  const root = ".factory/test-runs/ui";
+  for (const [id, result] of [["fix-1", { status: "fixed", usage: { input: 5, output: 2, reasoning: 1, cost: 0.5 } }], ["feature-2", { status: "escalated", reason: "x" }], ["fix-3", undefined]] as const) {
+    mkdirSync(`${root}/${id}`, { recursive: true });
+    writeFileSync(`${root}/${id}/audit.jsonl`, JSON.stringify({ step: "baseline", usage: { input: 3 } }) + "\nnot json\n");
+    if (result) writeFileSync(`${root}/${id}/result.json`, JSON.stringify(result));
+  }
+  const by = Object.fromEntries(listRuns(root).map((r) => [r.id, r]));
+  assert.equal(by["fix-1"].column, "done");
+  assert.equal(by["fix-1"].tokens, 8);
+  assert.equal(by["feature-2"].column, "escalated");
+  assert.equal(by["fix-3"].column, "running");
+  assert.equal(by["fix-3"].tokens, 3); // in-flight run: tokens from the audit log, bad lines skipped
+});
+
 test("models: a UTF-8 BOM in models.json does not break loading", async () => {
   const { writeFileSync, mkdirSync } = await import("node:fs");
   mkdirSync(".factory/test-runs", { recursive: true });

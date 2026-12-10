@@ -62,11 +62,18 @@ if (cmd === "feature" && arg) {
   console.log(JSON.stringify({ ...r, units: r.units.map((u) => `${u.id} ${u.status ?? "pending"}: ${u.title}`) }, null, 2));
   process.exit(r.status === "done" ? 0 : 1);
 }
+if (cmd === "ui") {
+  const { startUi } = await import("./ui.ts");
+  const port = Number(arg) || 4173;
+  startUi(port);
+  console.log(`factory board: http://127.0.0.1:${port}`);
+  await new Promise(() => {}); // keep serving until Ctrl+C
+}
 if (cmd === "eval") {
   const { evalAll, table } = await import("./evalrun.ts");
   const scores = await evalAll("evals/fixtures", arg);
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
-console.error("usage: factory <doctor | baseline <dir> | fix <fixtureDir> | eval [fixtureName]>");
+console.error("usage: factory <doctor | baseline <dir> | fix <fixtureDir> | feature <dir> [--auto] | ui [port] | eval [fixtureName]>");
 process.exit(2);
