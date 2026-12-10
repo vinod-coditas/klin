@@ -13,7 +13,7 @@ export interface Route {
 
 const PATTERNS: Record<TaskType, { re: RegExp; weight: number }> = {
   fix: {
-    re: /\b(fix(es|ed)?|bugs?|crash(es|ed)?|errors?|exceptions?|regressions?|broken|fail(s|ed|ing|ure)?|not (working|applied|updated|shown|saved|sent|found|respected)|(does|do|did|is|are)(n't| not)|never|ignored|missing|instead of|wrongly|unexpected(ly)?|off[- ]by[- ]one|incorrect|wrong|stack ?trace)\b/gi,
+    re: /\b(fix(es|ed)?|bugs?|crash(es|ed)?|errors?|exceptions?|regressions?|broken|fail(s|ed|ing|ure)?|not (working|applied|updated|shown|saved|sent|found|respected)|(does|do|did|is|are)(n't| not)|never|ignored|missing|instead of|wrongly|unexpected(ly)?|off[- ]by[- ]one|incorrect|wrong|stack ?trace|throws?|thrown|nan|undefined|skips?|drops?|dropped|duplicat\w+|leaks?|race condition|deadlock|hangs?|freez\w+|time ?outs?|corrupt\w*|twice|steps( to reproduce)?:|repro(duce|duction)?)\b/gi,
     weight: 1,
   },
   chore: {
@@ -25,7 +25,7 @@ const PATTERNS: Record<TaskType, { re: RegExp; weight: number }> = {
     weight: 2,
   },
   feature: {
-    re: /\b(add|implement|support|introduce|enable|create|build|feature|endpoint)\b/gi,
+    re: /\b(add|implement|support|introduce|enable|create|build|feature|endpoint|allow(s|ing)?|able to|upload|webhooks?|rate limit\w*)\b/gi,
     weight: 1,
   },
 };

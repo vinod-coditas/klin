@@ -64,6 +64,17 @@ if (cmd === "feature" && arg) {
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "done" ? 0 : 1);
 }
+if (cmd === "eval-router") {
+  const { routerEval } = await import("./routereval.ts");
+  const { routeTask } = await import("./classify.ts");
+  const useModel = process.argv.includes("--llm"); // rules first, cheap model for unclear tasks (needs a reachable model)
+  const file = arg && !arg.startsWith("--") ? arg : undefined; // default: evals/router/tasks.json
+  const models = useModel ? (await import("./models.ts")).loadModels() : undefined;
+  const r = routerEval(file, useModel ? (t) => routeTask(t, models!) : undefined);
+  console.log(`router: ${r.correct}/${r.total} correct, ${r.confidentWrong} confidently wrong, ${r.wrong.length - r.confidentWrong} sent to a human instead`);
+  for (const w of r.wrong) console.log(`  expected ${w.expect}, got ${w.got}: ${w.title}  [${w.reasons.join(", ")}]`);
+  process.exit(0);
+}
 if (cmd === "pr" && arg) {
   const { buildPr } = await import("./pr.ts");
   console.log(buildPr(arg));

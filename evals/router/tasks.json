@@ -1,0 +1,39 @@
+[
+  { "title": "Login page throws 500 when the email has a plus sign", "expect": "fix" },
+  { "title": "Cart total shows NaN after removing the last item", "body": "Steps: add one item, remove it, open the cart.", "expect": "fix" },
+  { "title": "Pagination skips page 3 on the orders list", "expect": "fix" },
+  { "title": "Race condition: two simultaneous checkouts charge the card twice", "expect": "fix" },
+  { "title": "Export to CSV drops rows containing commas", "expect": "fix" },
+  { "title": "Password reset email is never sent for users with uppercase emails", "expect": "fix" },
+  { "title": "App crashes on startup when config file is empty", "expect": "fix" },
+  { "title": "Dates display one day earlier for users in UTC-5", "expect": "fix" },
+  { "title": "Search returns duplicate results", "body": "Regression since last release.", "expect": "fix" },
+  { "title": "Memory leak in the websocket handler", "body": "Heap grows until the process is killed.", "expect": "fix" },
+
+  { "title": "Add coupon expiry dates", "body": "Coupons should stop working after their expiry date.", "expect": "feature" },
+  { "title": "Support exporting reports as PDF", "expect": "feature" },
+  { "title": "Implement role-based access for the admin area", "expect": "feature" },
+  { "title": "Allow users to upload a profile picture", "expect": "feature" },
+  { "title": "Add an endpoint to list invoices by customer", "expect": "feature" },
+  { "title": "Introduce dark mode", "expect": "feature" },
+  { "title": "Enable two-factor authentication via authenticator apps", "expect": "feature" },
+  { "title": "Users should be able to bulk-delete notifications", "expect": "feature" },
+  { "title": "Add rate limiting to the public API", "expect": "feature" },
+  { "title": "Webhook notifications when an order ships", "expect": "feature" },
+
+  { "title": "Create a new service for sending SMS notifications from scratch", "expect": "new-project" },
+  { "title": "Bootstrap a new React app for the partner portal", "expect": "new-project" },
+  { "title": "Greenfield: build a new inventory management application", "expect": "new-project" },
+  { "title": "Scaffold a new module for billing", "expect": "new-project" },
+
+  { "title": "Rename the UserDTO class to UserDto across the codebase", "expect": "chore" },
+  { "title": "Bump lodash to the latest minor version", "expect": "chore" },
+  { "title": "Refactor the order service to remove duplicated validation", "expect": "chore" },
+  { "title": "Update the README with the new setup steps", "expect": "chore" },
+  { "title": "Clean up unused imports and fix lint warnings", "expect": "chore" },
+  { "title": "Upgrade Node from 18 to 22", "expect": "chore" },
+
+  { "title": "Improve things", "expect": "unknown" },
+  { "title": "Look into the thing from yesterday", "expect": "unknown" },
+  { "title": "Make the app better", "expect": "unknown" }
+]

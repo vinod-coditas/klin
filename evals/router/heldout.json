@@ -1,0 +1,24 @@
+[
+  { "title": "Invoice PDF has the wrong currency symbol for EUR customers", "expect": "fix" },
+  { "title": "Users get logged out randomly after about ten minutes", "expect": "fix" },
+  { "title": "Image thumbnails are blurry on retina screens", "expect": "fix" },
+  { "title": "Unhandled promise rejection in the sync worker", "body": "Seen in production logs every few hours.", "expect": "fix" },
+  { "title": "Sorting by price puts string values before numbers", "expect": "fix" },
+  { "title": "Deleting a project leaves its tasks orphaned", "expect": "fix" },
+
+  { "title": "Let customers save multiple shipping addresses", "expect": "feature" },
+  { "title": "Add CSV import for the product catalogue", "expect": "feature" },
+  { "title": "Provide an API for exporting audit logs", "expect": "feature" },
+  { "title": "Add keyboard shortcuts to the editor", "expect": "feature" },
+  { "title": "Send a weekly summary email to team admins", "expect": "feature" },
+
+  { "title": "Set up a brand new mobile app for field technicians", "expect": "new-project" },
+  { "title": "Start a fresh repository for the analytics pipeline", "expect": "new-project" },
+
+  { "title": "Migrate the build from webpack to vite", "expect": "chore" },
+  { "title": "Remove deprecated helper functions", "expect": "chore" },
+  { "title": "Format the codebase with prettier", "expect": "chore" },
+
+  { "title": "Fix it", "expect": "unknown" },
+  { "title": "Something is off with reports", "expect": "unknown" }
+]

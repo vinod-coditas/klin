@@ -73,6 +73,36 @@ test("feature flow: red then green then final gate completes and counts the new 
   assert.match(g("rev-parse", "--abbrev-ref", "HEAD").stdout, /factory\/feature-/);
 });
 
+test("router fallback: model is used only for unclear tasks, never overrides rules, bad answers go to a human", async () => {
+  const { routeTask, parseClassification } = await import("./classify.ts");
+  const calls: string[] = [];
+  const reply = (text: string, providerError?: string) => setAgentRunner((o) => { calls.push(o.prompt); return { ...out(), text, providerError }; });
+
+  reply('{"type":"fix"}');
+  const clear = routeTask({ title: "Crash on startup: error in config loader" }, m, `${ROOT}/classify`);
+  assert.equal(clear.by, "rules"); // rules were confident: model never called
+  assert.equal(calls.length, 0);
+
+  reply('Sure! {"type":"fix","reason":"login should work but does not"}');
+  const vague = routeTask({ title: "Users get logged out randomly after about ten minutes" }, m, `${ROOT}/classify`);
+  assert.equal(vague.by, "model");
+  assert.equal(vague.type, "fix");
+  assert.equal(vague.needsHuman, false);
+  assert.equal(calls.length, 1);
+
+  reply('{"type":"unknown","reason":"too vague"}');
+  assert.equal(routeTask({ title: "Make the app better" }, m, `${ROOT}/classify`).needsHuman, true);
+  reply("I think it is a bug");
+  assert.equal(routeTask({ title: "Make the app better" }, m, `${ROOT}/classify`).needsHuman, true);
+  reply('{"type":"banana"}');
+  assert.equal(routeTask({ title: "Make the app better" }, m, `${ROOT}/classify`).needsHuman, true);
+  reply("", "provider.free-limit: quota");
+  const down = routeTask({ title: "Make the app better" }, m, `${ROOT}/classify`);
+  assert.equal(down.needsHuman, true); // provider down: fall back to a human, never guess
+  assert.match(down.reasons.join(" "), /model unavailable/);
+  assert.equal(parseClassification("{}").type, "unknown");
+});
+
 test("apply: a run that did not succeed is refused", async () => {
   const { applyRun } = await import("./apply.ts");
   script({ spec: SPEC, plan: (o) => w(o, ".factory/plan.json", "[]") });
