@@ -67,9 +67,33 @@ tasks (planted bugs, known-answer PRDs), router eval. Metrics per run: tokens, d
 - Not yet tested: policies, `shell.create.before`, session hooks, egress allowlist (Docker cannot filter by domain
   natively; plan is an allowlist proxy on an internal network), Codex/Claude adapters.
 
+## Status (what exists and how it was verified)
+Verified against a real model (free OpenCode models, DeepSeek then Nemotron) in the sandbox:
+- Fix workflow end to end: baseline, reproduce, hypotheses, one confirmed, minimal patch, regression diff, Sonar gate.
+  3 seeded single-file bugs: 3/3 fixed with DeepSeek (about 80s, no Sonar); with Nemotron 2 fixed, the third cut off
+  by the provider quota (reported as inconclusive, not a failure).
+- SonarQube gate proven with a planted sloppy change (blocked, 4 new issues) and a clean fix (passed).
+
+Verified with scripted agents only (orchestrator logic, no model quality): the feature workflow (spec, plan, per-unit
+tests-first red then green, final regression and Sonar gate), the PR description with change diagram, `patch.diff` and
+`factory apply`, router model fallback, run board data, harness lint, standards loader. A real model has NOT yet run the
+feature workflow; the free quota ran out first.
+
+Built but not exercised by a real run: run/monitor board (`factory ui`), adapters for OpenCode and Claude Code commands
+(file format not confirmed by running them inside those tools), token budget enforcement.
+
+## Honest limits
+- Fixtures are small and single-file; one model both proposes and confirms a hypothesis. Results are single runs, not rates.
+- Router: rules alone scored 4/18 on an untuned held-out set (30/33 on the set they were tuned on). The model fallback
+  is the answer; its held-out score is not yet measured (`npm run eval:router -- evals/router/heldout.json --llm`).
+- Network from the container is open (no egress allowlist yet). Work happens on a copy, not a git worktree.
+- A rollback-copy bug (empty copies) existed in earlier commits and was fixed in `8a6306d`.
+- Standards in `standards/` are placeholders until Coditas provides the real ones.
+- Free-model quotas limit testing; cost figures are 0 for free models.
+
 ## Open items
 - Coditas standards and build process (to be provided).
-- Event-day model/provider; demo stack and brownfield repo.
-- Docker Desktop daemon was not running at doctor time; start it before the sandbox work.
-- Verify SonarQube Community Build license, language coverage, Docker memory needs.
-- Verify Floorplan unattended mode.
+- Event-day model/provider; demo stack and brownfield repo. Then: run the feature fixture and the router `--llm` eval.
+- Egress allowlist proxy; git worktree per task; harder fixtures (multi-file, flaky, misleading symptoms).
+- Codebase scout / design-pattern detection; per-agent rubric evals; chore and new-project workflows.
+- Verify SonarQube Community Build license and language coverage for the demo stack; Floorplan unattended mode.
