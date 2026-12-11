@@ -40,7 +40,11 @@ test("stack standards: sealed Sunset props, exposed client secret, Potato reques
   assert.match(f[0].message, /UI-2/);
   assert.deepEqual(contentFindings("a.tsx", bad, bad), []); // already there before the change: not blamed
 
-  const multi = `import { Button } from "@coditas-ai/sunset-ui/button";\nexport const A = () => (\n  <Button\n    variant="outline"\n    asChild\n  >x</Button>\n);\n`;
+  // the three components Sunset leaves open on purpose are never flagged
+  const open = `import { HoverCardTrigger, ContextMenuTrigger, InputGroupButton } from "@coditas-ai/sunset-ui";\nexport const A = () => <><HoverCardTrigger asChild className="x"><a href="/u">Ann</a></HoverCardTrigger><ContextMenuTrigger style={{ a: 1 }}>x</ContextMenuTrigger><InputGroupButton className="y">go</InputGroupButton></>;\n`;
+  assert.deepEqual(contentFindings("c.tsx", "", open), []);
+
+  const multi =`import { Button } from "@coditas-ai/sunset-ui/button";\nexport const A = () => (\n  <Button\n    variant="outline"\n    asChild\n  >x</Button>\n);\n`;
   assert.match(contentFindings("b.tsx", "", multi)[0].message, /UI-2/);
 
   const secret = contentFindings("env.ts", "", "const s = process.env.NEXT_PUBLIC_POTATO_CLIENT_SECRET;\n");

@@ -20,7 +20,9 @@ const deps = (text: string): Set<string> => { try { const j = JSON.parse(text); 
 const sunsetNames = (text: string): string[] => [...text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']@coditas-ai\/sunset-ui(?:\/[\w-]+)?["']/g)]
   .flatMap((m) => m[1].split(",").map((s) => s.trim().split(/\s+as\s+/).pop()!.trim()).filter((n) => /^[A-Z]\w*$/.test(n)));
 // A Sunset component carrying className, style, asChild or render: the library drops these props, so using them is always a mistake.
-const sealBreaks = (text: string): number => sunsetNames(text).reduce((n, name) =>
+// Exceptions from Sunset's rules.md: three components accept these props on purpose.
+const UNSEALED = new Set(["HoverCardTrigger", "ContextMenuTrigger", "InputGroupButton"]);
+const sealBreaks = (text: string): number => sunsetNames(text).filter((name) => !UNSEALED.has(name)).reduce((n, name) =>
   n + (text.match(new RegExp(`<${name}\\b(?:[^>{}]|\\{[^{}]*\\})*?\\s(?:className|style|asChild|render)(?=[=\\s/>])`, "g")) ?? []).length, 0);
 
 // Rules about what the code says, not only what it imports (Potato and Sunset UI standards).
