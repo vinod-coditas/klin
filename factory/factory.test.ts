@@ -324,6 +324,26 @@ test("scout: profile reports languages, tests, conventions and real patterns, no
   assert.match(profile(`${r}/empty`), /no source files/);
 });
 
+test("doctor: model smoke check reports ok, provider error, and names hosts the egress proxy refused", async () => {
+  const { modelCheck, deniedHosts } = await import("./doctor.ts");
+  const { setAgentRunner, emptyUsage } = await import("./agent.ts");
+  const reply = (text: string, providerError?: string, code = 0) => setAgentRunner(() => ({ code, stdout: "", stderr: "", usage: emptyUsage(), text, providerError }));
+  try {
+    reply("ok");
+    assert.equal(modelCheck("m/a", () => "").ok, true);
+    reply("", "provider.auth: bad key");
+    const bad = modelCheck("m/b", () => "");
+    assert.equal(bad.ok, false);
+    assert.match(bad.detail, /provider\.auth/);
+    reply("", undefined, 1); // no provider error and no reply: connection was refused
+    const log = [JSON.stringify({ decision: "allow", host: "opencode.ai" }), JSON.stringify({ decision: "deny", host: "api.newprovider.com", port: 443 }), "garbage"].join("\n");
+    const blocked = modelCheck("m/c", () => log);
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.detail, /refused: api\.newprovider\.com\. Add the provider host to egress\.json/);
+    assert.deepEqual(deniedHosts(log), ["api.newprovider.com"]);
+  } finally { setAgentRunner(undefined); }
+});
+
 test("models: a UTF-8 BOM in models.json does not break loading", async () => {
   const { writeFileSync, mkdirSync } = await import("node:fs");
   mkdirSync(".factory/test-runs", { recursive: true });

@@ -14,7 +14,7 @@ Runs open-weight models. Full design and decisions: `docs/design.md`.
 - `.factory/` — run state, audit log, token ledger (gitignored).
 
 ## Commands
-- `npm run doctor` — check Node, Docker, OpenCode version, model reachability.
+- `npm run doctor [-- --models]` — environment, config and (with `--models`) live model checks. Event day: `docs/event-day.md`.
 - `npm test` — unit tests (router, guards, regression diff, models, UI, harness lint). `npm run test:feature` needs Docker.
 - `npm run fix -- <dir>` / `npm run feature -- <dir> [--auto]` — run a workflow on a dir with `task.json`. `npm run eval` scores the fixtures.
 - `egress.json` — the only hosts agents may reach (HTTPS, via proxy). Add the model provider host here. `npm run test:egress` needs Docker.
