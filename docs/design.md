@@ -113,10 +113,14 @@ Built but not exercised by a real run: run/monitor board (`factory ui`), adapter
 - Standards in `standards/` are placeholders until Coditas provides the real ones.
 - Free-model quotas limit testing; cost figures are 0 for free models.
 
+## Workflows added after the first design
+- new-project: PRD -> architecture (approved) -> acceptance tests first (test/e2e.test.ts, every name starts with "e2e: ", must fail) -> plan (1-6 units) -> the feature unit loop -> final gate (acceptance tests must be green) -> review. Starts from the dependency-free scaffold in templates/node-ts (the sandbox has no package registry). Verified with scripted agents only; no real-model run yet.
+- chore: plan (flags "NOT A CHORE:" requests to a human) -> one edit with test files locked -> all baseline tests must still pass -> same final gate and review. Verified with scripted agents only. It cannot add tests; a chore that needs new tests is a feature.
+
 ## Open items
 - Coditas standards and build process (to be provided).
 - Event-day model/provider; demo stack and brownfield repo. Then: rerun the feature fixture, the fix eval and the router eval with the real model.
 - Code review agent (quality, security, task match) and per-agent rubric evals; the feature run above shows why.
 - Add the event-day provider host to `egress.json`; git worktree per task; harder fixtures (multi-file, flaky, misleading symptoms).
-- Codebase scout / design-pattern detection; per-agent rubric evals; chore and new-project workflows.
+- Codebase scout / design-pattern detection; per-agent rubric evals; real-model runs of the chore and new-project workflows.
 - Verify SonarQube Community Build license and language coverage for the demo stack; Floorplan unattended mode.

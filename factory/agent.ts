@@ -1,11 +1,13 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dockerRun } from "./sandbox.ts";
 import type { RunResult } from "./sandbox.ts";
 
 import { standardsFor } from "./standards.ts";
 
 export function renderPrompt(workflow: string, step: string, vars: Record<string, string>): string {
-  const tpl = readFileSync(`workflows/${workflow}/${step}.md`, "utf8");
+  // new-project and chore reuse the feature prompts for shared steps (unit-test, unit-code, review, review-fix) unless they have their own
+  const own = `workflows/${workflow}/${step}.md`;
+  const tpl = readFileSync(existsSync(own) || workflow === "fix" ? own : `workflows/feature/${step}.md`, "utf8");
   return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? "") + standardsFor(step);
 }
 

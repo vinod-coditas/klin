@@ -45,7 +45,7 @@ export function buildPr(runDir: string): string {
   const cs = res.workDir && existsSync(res.workDir) ? changeSet(meta.src, res.workDir) : { added: [], modified: [], deleted: [] };
   const list = (h: string, xs: string[]) => (xs.length ? `- ${h}: ${xs.map((x) => `\`${x}\``).join(", ")}\n` : "");
   const u = res.usage ?? {};
-  const out: string[] = [`# ${meta.kind === "fix" ? "Fix" : "Feature"}: ${meta.task.title}`, ""];
+  const out: string[] = [`# ${meta.kind === "fix" ? "Fix" : meta.kind === "new-project" ? "New project" : meta.kind === "chore" ? "Chore" : "Feature"}: ${meta.task.title}`, ""];
   out.push(`**Result:** ${res.status}${res.reason ? ` — ${res.reason}` : ""}`, "");
   if (meta.task.body) out.push("## Task", meta.task.body, "");
   out.push("## What changed", list("Added", cs.added) + list("Modified", cs.modified) + list("Deleted", cs.deleted) || "- no file changes", "", mermaid(meta.task.title, cs), "");

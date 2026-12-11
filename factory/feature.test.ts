@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { emptyUsage, setAgentRunner } from "./agent.ts";
 import type { AgentCall } from "./agent.ts";
 import { loadModels } from "./models.ts";
-import { runFeature } from "./featureflow.ts";
+import { runChore, runFeature, runNewProject } from "./featureflow.ts";
 
 // Scripted agents drive the real orchestrator (Docker test runs included) so we test its checks, not a model.
 const SRC = "evals/features/feature-1";
@@ -135,6 +135,84 @@ test("review: parseReview accepts an empty approval and rejects malformed findin
   assert.equal(parseReview({ findings: [{ severity: "huge", message: "x" }] }), undefined);
   assert.equal(parseReview({ findings: [{ severity: "major", message: "  " }] }), undefined);
   assert.equal(parseReview({ findings: [{ severity: "minor", message: "ok" }] })![0].category, "quality");
+});
+
+const NP_TASK = { title: "Create a new project from scratch: a slug library", body: "slugify(text) lowercases and joins words with dashes" };
+const ARCH = (o: AgentCall) => { w(o, ".factory/architecture.md", "# Architecture\nsrc/slug.ts exports slugify(text: string): string"); };
+const e2e = (name: string, call: string, want: string) =>
+  `import { test } from "node:test";\nimport assert from "node:assert/strict";\n` +
+  `test("${name}", async () => { const m: any = await import("../src/slug.ts"); assert.equal(${call}, ${want}); });\n`;
+const NP_PLAN = (o: AgentCall) => w(o, ".factory/plan.json", JSON.stringify([{ id: "u1", title: "slugify", acceptance: ["joins words"], testFile: "test/u1.test.ts" }]));
+const NP_UNIT_TEST = (o: AgentCall) => w(o, "test/u1.test.ts", e2e("slugify joins words", 'm.slugify("A b")', '"a-b"'));
+const NP_CODE = (o: AgentCall) => w(o, "src/slug.ts", 'export const slugify = (t: string): string => t.trim().toLowerCase().split(/\\s+/).join("-");\n');
+const runNp = () => runNewProject({ task: NP_TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+
+test("new project: acceptance tests first (red), units build the code, final gate needs the acceptance tests green", async () => {
+  script({
+    spec: SPEC, architecture: ARCH, plan: NP_PLAN, "unit-test": NP_UNIT_TEST, "unit-code": NP_CODE, review: REVIEW_OK,
+    "e2e-test": (o) => w(o, "test/e2e.test.ts", e2e("e2e: slug of 'Hello World'", 'm.slugify("Hello World")', '"hello-world"')),
+  });
+  const r = await runNp();
+  assert.equal(r.status, "done", r.reason);
+  assert.equal(r.units[0].status, "done");
+  assert.ok(r.newTests.some((n) => n.startsWith("e2e: ")), "acceptance test counted as a new test");
+  const a = readAudit(r.runDir);
+  assert.ok(a.some((s) => s.step === "e2e-red"));
+});
+
+test("new project: acceptance tests that already pass are rejected", async () => {
+  script({ spec: SPEC, architecture: ARCH, "e2e-test": (o) => w(o, "test/e2e.test.ts", `import { test } from "node:test";\ntest("e2e: trivially true", () => {});\n`) });
+  const r = await runNp();
+  assert.equal(r.status, "escalated");
+  assert.match(r.reason!, /could not write failing acceptance tests/);
+});
+
+test("new project: acceptance tests not prefixed e2e are rejected", async () => {
+  script({ spec: SPEC, architecture: ARCH, "e2e-test": (o) => w(o, "test/e2e.test.ts", e2e("plain name", 'm.slugify("x")', '"x"')) });
+  const r = await runNp();
+  assert.equal(r.status, "escalated");
+});
+
+test("new project: units that pass but leave an acceptance test red do not ship", async () => {
+  script({
+    spec: SPEC, architecture: ARCH, plan: NP_PLAN, "unit-test": NP_UNIT_TEST, "unit-code": NP_CODE, review: REVIEW_OK,
+    "e2e-test": (o) => w(o, "test/e2e.test.ts", e2e("e2e: truncates", 'm.truncate("abcdef", 3)', '"abc"')),
+  });
+  const r = await runNp();
+  assert.equal(r.status, "escalated");
+  assert.match(r.reason!, /e2e: truncates/);
+});
+
+const CH_TASK = { title: "Refactor coupon.ts: extract the code normalisation into a helper", body: "No behaviour change." };
+const CH_PLAN = (o: AgentCall) => w(o, ".factory/chore-plan.md", "Edit src/coupon.ts: add normalize(code) and use it in applyCoupon and isValidCode.");
+const runCh = () => runChore({ src: SRC, task: CH_TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+const edit = (o: AgentCall, from: string, to: string) => { const f = resolve(o.dir, "src/coupon.ts"); writeFileSync(f, readFileSync(f, "utf8").split(from).join(to)); };
+
+test("chore: behaviour-preserving edit passes the same gate and review as a feature", async () => {
+  script({ "chore-plan": CH_PLAN, chore: (o) => appendFileSync(resolve(o.dir, "src/coupon.ts"), "\nconst normalize = (c: string) => c.trim().toUpperCase();\nexport const _n = normalize;\n"), review: REVIEW_OK });
+  const r = await runCh();
+  assert.equal(r.status, "done", r.reason);
+  assert.equal(r.newTests.length, 0);
+});
+
+test("chore: a change that breaks an existing test is retried, then escalated", async () => {
+  script({ "chore-plan": CH_PLAN, chore: (o) => edit(o, "SAVE25: 25", "SAVE25: 26"), review: REVIEW_OK });
+  const r = await runCh();
+  assert.equal(r.status, "escalated");
+  assert.match(r.reason!, /chore: tests still failing/);
+});
+
+test("chore: editing tests is blocked and rolled back", async () => {
+  script({ "chore-plan": CH_PLAN, chore: (o) => appendFileSync(resolve(o.dir, "test/coupon.test.ts"), "\n// weakened\n"), review: REVIEW_OK });
+  const r = await runCh();
+  assert.equal(r.status, "escalated");
+  assert.doesNotMatch(readFileSync(`${r.workDir}/test/coupon.test.ts`, "utf8"), /weakened/);
+});
+
+test("chore: a plan that says it changes behaviour is handed to a human", async () => {
+  script({ "chore-plan": (o) => w(o, ".factory/chore-plan.md", "NOT A CHORE: needs a new discount rule") });
+  const r = await runCh();
+  assert.equal(r.status, "needs-human");
 });
 
 test("router fallback: model is used only for unclear tasks, never overrides rules, bad answers go to a human", async () => {

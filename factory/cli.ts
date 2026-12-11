@@ -35,6 +35,22 @@ if (cmd === "feature" && arg) {
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "done" ? 0 : 1);
 }
+if (cmd === "chore" && arg) {
+  const { runChore } = await import("./featureflow.ts");
+  const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
+  const r = await runChore({ src: arg, task, auto: process.argv.includes("--auto") });
+  console.log(JSON.stringify(r, null, 2));
+  if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir);
+  process.exit(r.status === "done" ? 0 : 1);
+}
+if (cmd === "new-project" && arg) { // arg: a folder holding task.json; the project is built on a copy of templates/node-ts
+  const { runNewProject } = await import("./featureflow.ts");
+  const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
+  const r = await runNewProject({ task, auto: process.argv.includes("--auto") });
+  console.log(JSON.stringify({ ...r, units: r.units.map((u) => `${u.id} ${u.status ?? "pending"}: ${u.title}`) }, null, 2));
+  if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir);
+  process.exit(r.status === "done" ? 0 : 1);
+}
 if (cmd === "profile" && arg) {
   console.log((await import("./scout.ts")).profile(arg));
   process.exit(0);

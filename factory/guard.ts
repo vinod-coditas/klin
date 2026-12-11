@@ -21,6 +21,10 @@ const EDIT_RULES: Record<string, (p: string) => boolean> = {
   // feature workflow
   spec: (p) => p.startsWith(".factory/"),
   plan: (p) => p.startsWith(".factory/"),
+  "chore-plan": (p) => p.startsWith(".factory/"),
+  chore: (p) => !p.startsWith("test/"),
+  architecture: (p) => p.startsWith(".factory/"),
+  "e2e-test": (p) => p.startsWith("test/"),
   "unit-test": (p) => p.startsWith("test/"),
   "unit-code": (p) => !p.startsWith("test/"),
   "review-fix": (p) => !p.startsWith("test/"),
