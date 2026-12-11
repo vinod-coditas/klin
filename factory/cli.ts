@@ -64,6 +64,10 @@ if (cmd === "feature" && arg) {
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "done" ? 0 : 1);
 }
+if (cmd === "profile" && arg) {
+  console.log((await import("./scout.ts")).profile(arg));
+  process.exit(0);
+}
 if (cmd === "eval-router") {
   const { routerEval } = await import("./routereval.ts");
   const { routeTask } = await import("./classify.ts");

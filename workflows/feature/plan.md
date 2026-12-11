@@ -11,3 +11,6 @@ Rules:
 
 {{feedback}}
 Reply with one line: the number of units.
+
+What the codebase looks like (generated, use it to match style and patterns):
+{{profile}}

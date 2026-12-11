@@ -14,3 +14,6 @@ Do this:
 5. Run `node --experimental-strip-types --test test/*.test.ts` and confirm the new tests FAIL because the feature is missing (not because of syntax errors).
 {{feedback}}
 Reply with one line: the number of tests written.
+
+What the codebase looks like (generated, use it to match style and patterns):
+{{profile}}

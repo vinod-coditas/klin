@@ -11,3 +11,6 @@ Do this:
 3. Run `node --experimental-strip-types --test test/*.test.ts` and make sure everything passes.
 {{feedback}}
 Reply with one line: the files you changed.
+
+What the codebase looks like (generated, use it to match style and patterns):
+{{profile}}

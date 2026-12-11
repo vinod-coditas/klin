@@ -103,6 +103,22 @@ test("router fallback: model is used only for unclear tasks, never overrides rul
   assert.equal(parseClassification("{}").type, "unknown");
 });
 
+test("codebase profile reaches the spec, plan, test and code prompts", async () => {
+  const seen: Record<string, string> = {};
+  setAgentRunner((o) => {
+    seen[o.phase] = o.prompt;
+    if (o.phase === "spec") SPEC(o);
+    if (o.phase === "plan") PLAN(o);
+    if (o.phase === "unit-test") REDTEST(o);
+    if (o.phase === "unit-code") GOOD_CODE(o);
+    return out();
+  });
+  await run();
+  for (const ph of ["spec", "plan", "unit-test", "unit-code"]) assert.match(seen[ph], /Repository profile \(generated from the code/, ph);
+  assert.match(seen["unit-code"], /node:test/); // facts from the fixture, not boilerplate
+  assert.match(seen["unit-code"], /Engineering standards you must follow/);
+});
+
 test("apply: a run that did not succeed is refused", async () => {
   const { applyRun } = await import("./apply.ts");
   script({ spec: SPEC, plan: (o) => w(o, ".factory/plan.json", "[]") });

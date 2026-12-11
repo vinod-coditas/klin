@@ -12,6 +12,7 @@ import type { Usage } from "./agent.ts";
 import { snapshotFiles, changedPaths, restore } from "./files.ts";
 import { analyze, setup, sonarUp } from "./sonar.ts";
 import { writeMeta } from "./pr.ts";
+import { profile } from "./scout.ts";
 import { audit, overBudget, readJson, saveCopy, spent, step as rtStep } from "./runtime.ts";
 import type { BaseCtx } from "./runtime.ts";
 
@@ -58,7 +59,7 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
   const c: Ctx = { work: prepareWorkdir(opts.src, runDir), runDir, models, state: newFixState(models.limits.maxCycles), task: opts.task, usage: {} };
   try {
   const { maxRetries } = models.limits;
-  const vars = { title: opts.task.title, body: opts.task.body ?? "" };
+  const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: profile(c.work) };
 
   // 1. baseline
   c.state.baseline = baseline(c.work);

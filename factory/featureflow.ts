@@ -11,6 +11,7 @@ import { restore } from "./files.ts";
 import { analyze } from "./sonar.ts";
 import { approve, ask } from "./human.ts";
 import { writeMeta } from "./pr.ts";
+import { profile } from "./scout.ts";
 import { audit, overBudget, readJson, saveCopy, sonarStart, spent, step } from "./runtime.ts";
 import type { BaseCtx } from "./runtime.ts";
 
@@ -58,7 +59,7 @@ export async function runFeature(opts: { src: string; task: Task; auto?: boolean
   const c: BaseCtx = { work: prepareWorkdir(opts.src, runDir), runDir, models, task: opts.task, usage: {} };
   try {
     const { maxRetries } = models.limits;
-    const vars = { title: opts.task.title, body: opts.task.body ?? "" };
+    const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: profile(c.work) };
     const base = baseline(c.work);
     audit(c, { step: "baseline", passed: base.passed.length, failed: base.failed, flaky: base.flaky });
     if (base.failed.length) return finish(c, "needs-human", `baseline is not green (${base.failed.length} failing); a feature needs a clean start`);
@@ -88,7 +89,7 @@ export async function runFeature(opts: { src: string; task: Task; auto?: boolean
     // 2. plan into units
     let feedback = "";
     for (let attempt = 1; attempt <= maxRetries && !units.length; attempt++) {
-      step(c, "feature", "plan", "planner", { feedback });
+      step(c, "feature", "plan", "planner", { ...vars, feedback });
       const p = readJson<Unit[]>(resolve(c.work, ".factory", "plan.json"));
       const ok = Array.isArray(p) && p.length >= 1 && p.length <= 4 && p.every((u) => u.id && u.title && Array.isArray(u.acceptance) && u.acceptance.length && /^test\/[\w.-]+\.test\.ts$/.test(u.testFile ?? ""));
       if (ok) units = p!; else feedback = "Your last plan.json was missing or invalid. Write a JSON array of 1-4 units with id, title, acceptance[] and testFile (test/<id>.test.ts).";
@@ -104,7 +105,7 @@ export async function runFeature(opts: { src: string; task: Task; auto?: boolean
     // 3. each unit: red then green
     const known = new Set(base.passed);
     for (const u of units) {
-      const uv = { unitId: u.id, unitTitle: u.title, acceptance: u.acceptance.map((a) => `- ${a}`).join("\n"), testFile: u.testFile };
+      const uv = { profile: vars.profile, unitId: u.id, unitTitle: u.title, acceptance: u.acceptance.map((a) => `- ${a}`).join("\n"), testFile: u.testFile };
       // red: new test file only; its tests must fail, and nothing that passed may break
       let red = false;
       feedback = "";

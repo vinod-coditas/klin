@@ -18,3 +18,6 @@ Do this:
 4. Edit nothing except files under `.factory/`.
 
 Reply with one line: the number of questions.
+
+What the codebase looks like (generated, use it to match style and patterns):
+{{profile}}

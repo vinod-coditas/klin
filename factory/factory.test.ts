@@ -296,6 +296,34 @@ test("guard: feature phases, read-only classify and unknown phases fail closed",
   assert.equal(phaseAllows("classify", "src/a.ts"), false);
 });
 
+test("scout: profile reports languages, tests, conventions and real patterns, not words in strings or comments", async () => {
+  const fs = await import("node:fs");
+  const { profile } = await import("./scout.ts");
+  const r = ".factory/test-runs/scout";
+  fs.rmSync(r, { recursive: true, force: true });
+  for (const d of ["src/services", "src/repositories", "test", "node_modules/x", ".scratch"]) fs.mkdirSync(`${r}/${d}`, { recursive: true });
+  fs.writeFileSync(`${r}/package.json`, JSON.stringify({ name: "demo", type: "module", scripts: { test: "node --test" } }));
+  fs.writeFileSync(`${r}/src/services/user-service.ts`, 'import { UserRepository } from "../repositories/user-repository.ts";\nexport class UserService { constructor(private readonly repo: UserRepository) {} }\n');
+  fs.writeFileSync(`${r}/src/repositories/user-repository.ts`, "export class UserRepository {}\n");
+  // words that look like patterns but only appear in a comment and a string: must not count
+  fs.writeFileSync(`${r}/src/notes.ts`, '// a Singleton with getInstance() and middleware\nexport const doc = "class FooBuilder { getInstance() }";\n');
+  fs.writeFileSync(`${r}/test/user.test.ts`, 'import { test } from "node:test";\n');
+  fs.writeFileSync(`${r}/node_modules/x/ignored.js`, "class AdapterThing {}");
+  fs.writeFileSync(`${r}/.scratch/hidden.ts`, "export class HiddenService {}");
+  const p = profile(r);
+  assert.match(p, /TypeScript \(4 files/);
+  assert.match(p, /framework: node:test/);
+  assert.match(p, /kebab-case/);
+  assert.match(p, /relative imports include the file extension/);
+  assert.match(p, /Service layer: \d+ file/);
+  assert.match(p, /Repository: \d+ file/);
+  assert.match(p, /Dependency injection: 1 file/);
+  assert.doesNotMatch(p, /Singleton|Builder|Middleware|Adapter/); // comment/string/node_modules/hidden noise ignored
+  assert.doesNotMatch(p, /HiddenService|ignored\.js/);
+  fs.mkdirSync(`${r}/empty`, { recursive: true });
+  assert.match(profile(`${r}/empty`), /no source files/);
+});
+
 test("models: a UTF-8 BOM in models.json does not break loading", async () => {
   const { writeFileSync, mkdirSync } = await import("node:fs");
   mkdirSync(".factory/test-runs", { recursive: true });

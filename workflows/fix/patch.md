@@ -9,3 +9,6 @@ Make the smallest change that fixes exactly this cause. Rules:
 - Run `node --experimental-strip-types --test test/*.test.ts` and make sure everything passes, including the new repro test "{{failingTest}}".
 
 Reply with one line: the file and symbol you changed.
+
+What the codebase looks like (generated, use it to match style and patterns):
+{{profile}}
