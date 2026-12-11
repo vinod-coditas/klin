@@ -1,0 +1,47 @@
+[
+  {
+    "fixture": "seeded-bug-1",
+    "routed": true,
+    "fixed": true,
+    "rootCauseFile": true,
+    "rootCauseNamed": false,
+    "noRegression": true,
+    "sonar": "checked",
+    "tokens": 43902,
+    "cost": 0,
+    "cycles": 0,
+    "seconds": 134.335,
+    "inconclusive": false,
+    "pass": true
+  },
+  {
+    "fixture": "seeded-bug-2",
+    "routed": true,
+    "fixed": true,
+    "rootCauseFile": true,
+    "rootCauseNamed": true,
+    "noRegression": true,
+    "sonar": "checked",
+    "tokens": 45014,
+    "cost": 0,
+    "cycles": 0,
+    "seconds": 172.809,
+    "inconclusive": false,
+    "pass": true
+  },
+  {
+    "fixture": "seeded-bug-3",
+    "routed": true,
+    "fixed": true,
+    "rootCauseFile": true,
+    "rootCauseNamed": true,
+    "noRegression": true,
+    "sonar": "checked",
+    "tokens": 53980,
+    "cost": 0,
+    "cycles": 0,
+    "seconds": 152.058,
+    "inconclusive": false,
+    "pass": true
+  }
+]
