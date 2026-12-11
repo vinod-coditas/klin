@@ -1,4 +1,4 @@
-import { appendFileSync, cpSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { modelFor } from "./models.ts";
 import type { Models } from "./models.ts";
@@ -12,7 +12,7 @@ import type { Cfg as SonarCfg } from "./sonar.ts";
 import type { Snapshot } from "./fix.ts";
 
 // Pieces shared by every workflow (fix, feature, ...): audit log, one guarded agent step, budget, rollback copy.
-export interface BaseCtx { work: string; runDir: string; models: Models; task: Task; usage: Record<string, Usage> }
+export interface BaseCtx { work: string; runDir: string; models: Models; task: Task; usage: Record<string, Usage>; practices?: string }
 
 export const spent = (c: BaseCtx): Usage => Object.values(c.usage).reduce(addUsage, emptyUsage());
 export const overBudget = (c: BaseCtx): boolean => totalTokens(spent(c)) > c.models.limits.maxTokensPerRun;
@@ -28,7 +28,7 @@ export function step(
 ) {
   const before = snapshotFiles(c.work);
   const t0 = Date.now();
-  const r = runAgent({ dir: c.work, phase, model: modelFor(c.models, agent), prompt: renderPrompt(workflow, phase, vars) });
+  const r = runAgent({ dir: c.work, phase, model: modelFor(c.models, agent), prompt: renderPrompt(workflow, phase, vars, c.practices) });
   const changed = changedPaths(before, snapshotFiles(c.work));
   const bad = violations(changed, (p) => (extraAllowed ? extraAllowed(p, before) : phaseAllows(phase, p)));
   c.usage[agent] = addUsage(c.usage[agent] ?? emptyUsage(), r.usage);
@@ -65,3 +65,11 @@ export async function sonarStart(c: BaseCtx, key: string, base: Snapshot): Promi
 export const readJson =<T>(path: string): T | undefined => {
   try { return JSON.parse(readFileSync(path, "utf8")) as T; } catch { return undefined; }
 };
+
+// Every artifact a human saw at an approval gate, with the decision, kept in the run folder (reviews/<gate>-NN.md).
+export function recordReview(c: BaseCtx, gate: string, shown: string, decision: { approved: boolean; mode: string; feedback?: string }): void {
+  const dir = resolve(c.runDir, "reviews");
+  mkdirSync(dir, { recursive: true });
+  const n = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith(gate + "-")).length + 1 : 1;
+  writeFileSync(resolve(dir, `${gate}-${String(n).padStart(2, "0")}.md`), `# ${gate} review ${n}\n\nDecision: ${decision.approved ? "approved" : "not approved"} (${decision.mode})${decision.feedback ? `\nFeedback: ${decision.feedback}` : ""}\n\n---\n\n${shown}\n`);
+}

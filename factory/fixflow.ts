@@ -13,7 +13,9 @@ import type { Usage } from "./agent.ts";
 import { snapshotFiles, changedPaths, restore } from "./files.ts";
 import { analyze, setup, sonarUp } from "./sonar.ts";
 import { writeMeta } from "./pr.ts";
-import { profile } from "./scout.ts";
+import { loadPractices } from "./practices.ts";
+import { loadLessons, recordLessons } from "./lessons.ts";
+import { knowledge } from "./codekb.ts";
 import { audit, overBudget, readJson, saveCopy, spent, step as rtStep } from "./runtime.ts";
 import type { BaseCtx } from "./runtime.ts";
 
@@ -51,16 +53,17 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
     };
     writeFileSync(resolve(runDir, "result.json"), JSON.stringify(res, null, 2));
     if (c) writeFileSync(resolve(runDir, "state.json"), JSON.stringify(c.state, null, 2));
+    if (c) recordLessons(opts.src, runDir);
     return res;
   };
 
   const rt = route(opts.task);
   if (rt.type !== "fix") return finish(undefined, "needs-human", `router: type=${rt.type} (${rt.reasons.join(", ")})`);
 
-  const c: Ctx = { work: prepareWorkdir(opts.src, runDir), runDir, models, state: newFixState(models.limits.maxCycles), task: opts.task, usage: {} };
+  const c: Ctx = { work: prepareWorkdir(opts.src, runDir), runDir, models, state: newFixState(models.limits.maxCycles), task: opts.task, usage: {}, practices: loadPractices(opts.src) + loadLessons(opts.src) };
   try {
   const { maxRetries } = models.limits;
-  const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: profile(c.work) };
+  const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: knowledge(c.work) };
 
   // 1. baseline
   c.state.baseline = baseline(c.work);

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { snapshotFiles } from "./files.ts";
 import { writePatch } from "./apply.ts";
@@ -35,6 +35,30 @@ export function mermaid(title: string, cs: ReturnType<typeof changeSet>): string
   return lines.join("\n");
 }
 
+// the body of a markdown section (heading or bold label), up to the next heading
+export function section(md: string, name: string): string {
+  const m = new RegExp(`^(?:#{1,4}\\s*|[-*]\\s*)?\\**${name}\\**:?[ \\t]*$([\\s\\S]*?)(?=^#{1,4}\\s|(?![\\s\\S]))`, "im").exec(md);
+  return (m?.[1] ?? "").trim();
+}
+
+export interface TraceRow { requirement: string; unit: string; tests: string[]; files: string[] }
+
+// requirement -> unit -> tests that failed first -> files the code step changed. Built only from what the run recorded.
+export function traceability(res: Record<string, any>, audit: Record<string, any>[]): TraceRow[] {
+  const rows: TraceRow[] = [];
+  for (const u of (res.units ?? []) as { id: string; acceptance?: string[]; status?: string }[]) {
+    const tests: string[] = audit.filter((s) => s.step === "red" && s.unit === u.id).flatMap((s) => s.failing ?? []);
+    const files: string[] = [...new Set(audit.filter((s) => s.step === "green" && s.unit === u.id).flatMap((s) => s.files ?? []) as string[])].sort();
+    for (const a of u.acceptance ?? []) rows.push({ requirement: a, unit: u.id, tests, files });
+  }
+  if (!rows.length) {
+    const repro = audit.find((s) => s.failingTest);
+    const patch = audit.filter((s) => s.step === "patch" && s.agent).flatMap((s) => s.changed ?? []);
+    if (repro) rows.push({ requirement: "reported bug", unit: "fix", tests: [repro.failingTest], files: [...new Set(patch as string[])].sort() });
+  }
+  return rows;
+}
+
 export function buildPr(runDir: string): string {
   const meta = readJson<Meta>(resolve(runDir, "run.json"));
   const res = readJson<Record<string, any>>(resolve(runDir, "result.json"));
@@ -65,6 +89,20 @@ export function buildPr(runDir: string): string {
     out.push(`- Regression gate: ${blocked ? "BLOCKED" : "clean"}; no previously passing test broke: ${!(gate.newlyFailing?.length || gate.broke?.length)}; new Sonar issues: ${gate.newSonarIssues?.length ?? 0}`);
   }
   out.push(`- SonarQube: ${res.sonar ?? "n/a"}`, "");
+
+  const readWork = (f: string) => { try { return readFileSync(resolve(res.workDir, ".factory", f), "utf8"); } catch { return ""; } };
+  const assumptions = section(readWork("spec.md"), "Assumptions"), decisions = section(readWork("architecture.md"), "Decisions");
+  if (assumptions) out.push("## Assumptions the agents made", assumptions, "");
+  if (decisions) out.push("## Design decisions", decisions, "");
+  const reviewsDir = resolve(runDir, "reviews");
+  if (existsSync(reviewsDir)) out.push("## Human review points", ...readdirSync(reviewsDir).sort().map((f) => { const t = readFileSync(resolve(reviewsDir, f), "utf8"); return `- ${f.replace(/\.md$/, "")}: ${/^Decision: (.*)$/m.exec(t)?.[1] ?? "?"}`; }), "");
+  const trace = traceability(res, audit);
+  if (trace.length) {
+    out.push("## Traceability", "Each requirement, the tests that failed before the code existed, and the files the code step changed (mapped per unit; tests are not tagged per criterion).", "", "| Requirement | Unit | Tests (failed first) | Code files |", "|---|---|---|---|");
+    for (const r of trace) out.push(`| ${r.requirement.replace(/\|/g, "/")} | ${r.unit} | ${r.tests.map((t) => "`" + t.replace(/\|/g, "/") + "`").join("<br>") || "-"} | ${r.files.map((x) => "`" + x + "`").join(", ") || "-"} |`);
+    out.push("");
+    writeFileSync(resolve(runDir, "traceability.json"), JSON.stringify(trace, null, 2));
+  }
 
   out.push("## Cost", `- ${((u.input ?? 0) + (u.output ?? 0) + (u.reasoning ?? 0)).toLocaleString()} tokens (${(u.input ?? 0).toLocaleString()} in, ${(u.output ?? 0).toLocaleString()} out, ${(u.reasoning ?? 0).toLocaleString()} reasoning, ${(u.cacheRead ?? 0).toLocaleString()} cached), $${(u.cost ?? 0).toFixed(4)}, ${Math.round(res.seconds ?? 0)}s`);
   for (const [a, v] of Object.entries<any>(res.usageByAgent ?? {})) out.push(`  - ${a}: ${((v.input ?? 0) + (v.output ?? 0) + (v.reasoning ?? 0)).toLocaleString()} tokens`);

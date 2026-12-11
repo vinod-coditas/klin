@@ -121,6 +121,19 @@ Built but not exercised by a real run: run/monitor board (`factory ui`), adapter
 - Backlog: one JSON file per task in backlog/ (title, body, src). The board shows it as the first column; a task leaves the backlog when a run with the same title exists, so run folders stay the only state. CLI: backlog add|list|run. The router picks the workflow; unclear tasks are never guessed.
 - Per-agent eval for the reviewer (npm run eval:review): 6 coupon-code cases, 1 clean (must not block) and 5 planted defects (must be blocked as blocker/major). Deterministic scoring; INCONCLUSIVE when the provider is down. Not yet run with a real model.
 
+## Enhancements taken from AI-DLC (https://github.com/awslabs/aidlc-workflows)
+Compared against AI-DLC v2.12 (5 phases, 33 stages); we kept our mechanical checks and borrowed what fit a code-delivery build.
+- Code knowledge base (factory/codekb.ts): import graph, exports per file, test-to-source map, source no test imports, hot files from git history, entry points. Cached by a hash of the code; injected next to the profile. Tried on this repo (40 files, 0.4 s); not yet on a large codebase. Print with: cli.ts kb <dir>.
+- Traceability: pr.md and traceability.json map each requirement to its unit, the tests that failed first, and the files the code step changed. Mapped per unit (tests are not tagged per criterion).
+- Practices discovery (factory/practices.ts): measures conventions (indent, quotes, semicolons, import extensions, file naming, exports, console use, async style, test layout). >=90% of files: adopted; 60-90%: asked of the human on the CLI; unanswered or auto mode: not adopted. Stored per repo, shown only to runs on that repo. Run once per brownfield repo: cli.ts practices <dir>.
+- Resumable runs: cli.ts resume <runDir>. Checkpoints come from the run audit (spec, approvals, plan, red/green per unit, chore edit); the baseline is saved as baseline.json; earlier token spend counts against the budget. The final gate and review always rerun. Feature, chore and new-project only; a fix run is started again.
+- Adaptive depth: a small (size S) feature whose spec lists its criteria skips the planner call.
+- Decision log and assumptions: pr.md shows the spec Assumptions and the architecture Decisions.
+- Review copies: every artifact shown at an approval gate is kept in reviews/<gate>-NN.md with the decision; the human answers to questions are in the audit.
+- Plan units may declare dependsOn, validated to name only earlier units, shown in the approval summary.
+- Lessons (factory/lessons.ts): escalations, forbidden-file attempts, review findings and rejected hypotheses from past runs on a repo are stored and shown to later runs (last 10, no model involved).
+Not taken: Operations phase, market research, mob rituals, per-unit security and performance design stages (covered by standards plus the reviewer).
+
 ## Decision: copy, not git worktree
 Each run works on a plain copy of the target folder, not a git worktree. A worktree needs a git repo, and its .git pointer lives outside the one folder the container mounts, which would force mounting more of the host. A copy works for any folder, keeps the container to one mount, and the verified result still lands as a branch via apply (never committed for you).
 

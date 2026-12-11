@@ -20,7 +20,7 @@ writeFileSync(`${ROOT}/models.json`, JSON.stringify(m));
 const out = (code = 0) => ({ code, stdout: "", stderr: "", usage: { ...emptyUsage(), input: 10, output: 5, steps: 1 }, text: "ok" });
 const w = (o: AgentCall, p: string, body: string) => { const f = resolve(o.dir, p); mkdirSync(resolve(f, ".."), { recursive: true }); writeFileSync(f, body); };
 
-const SPEC = (o: AgentCall) => { w(o, ".factory/spec.md", "# Spec\nexpiry dates"); w(o, ".factory/questions.json", "[]"); };
+const SPEC = (o: AgentCall) => { w(o, ".factory/spec.md", "# Spec\n## Acceptance criteria\n1. expired code leaves total\n## Assumptions\n- ISO dates\n"); w(o, ".factory/questions.json", "[]"); };
 const PLAN = (o: AgentCall) => w(o, ".factory/plan.json", JSON.stringify([{ id: "u1", title: "expiry", acceptance: ["expired code leaves total"], testFile: "test/u1.test.ts" }]));
 const REDTEST = (o: AgentCall) => w(o, "test/u1.test.ts",
   `import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport * as m from "../src/coupon.ts";\n` +
@@ -53,11 +53,16 @@ test("feature flow: red then green then final gate completes and counts the new 
   assert.match(md, /```mermaid[\s\S]*flowchart LR[\s\S]*:::added[\s\S]*:::modified/);
   assert.match(md, /Unit u1: tests failed before coding \(2\) as required/);
   assert.match(md, /Regression gate: clean/);
+  assert.match(md, /## Assumptions the agents made\n- ISO dates/);
+  assert.match(md, /## Human review points\n- plan-01: approved \(auto\)\n/);
+  assert.match(readFileSync(`${r.runDir}/reviews/plan-01.md`, "utf8"), /expired code leaves total/);
+  assert.match(md, /## Traceability[\s\S]*\| expired code leaves total \| u1 \| `expired code leaves total`<br>`code valid on expiry day` \| `src\/coupon\.ts` \|/);
+  assert.equal(JSON.parse(readFileSync(`${r.runDir}/traceability.json`, "utf8"))[0].unit, "u1");
   assert.doesNotMatch(md, /\.factory/); // scratch files are not part of the change
 
   // the verified change can be put on a branch of a real repo, and only a clean repo accepts it
   const { spawnSync } = await import("node:child_process");
-  const { cpSync, rmSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { cpSync, rmSync } = await import("node:fs");
   const { applyRun } = await import("./apply.ts");
   const repo = `${ROOT}/target-repo`;
   rmSync(repo, { recursive: true, force: true });
@@ -78,6 +83,16 @@ test("feature flow: red then green then final gate completes and counts the new 
 });
 
 const readAudit = (runDir: string) => readFileSync(`${runDir}/audit.jsonl`, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+
+test("adaptive depth: a small feature with listed criteria skips the planner and still goes red then green", async () => {
+  let planned = 0;
+  script({ spec: SPEC, plan: (o) => { planned++; PLAN(o); }, "unit-test": REDTEST, "unit-code": GOOD_CODE, review: REVIEW_OK });
+  const r = await runFeature({ src: SRC, task: { title: "Add applyCouponOn to coupon.ts", body: "Return the total unchanged for expired codes." }, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+  assert.equal(r.status, "done", r.reason);
+  assert.equal(planned, 0);
+  assert.equal(r.units[0].acceptance[0], "expired code leaves total");
+  assert.match(readAudit(r.runDir).find((s) => s.step === "plan" && s.via).via, /planner skipped/);
+});
 
 test("review: a blocking finding goes back to the coder, the gate reruns, then the review approves", async () => {
   let reviews = 0;
@@ -254,6 +269,58 @@ test("fix review: findings that never clear escalate instead of shipping", async
   const r = await runFx();
   assert.equal(r.status, "escalated");
   assert.match(r.reason!, /still has 1 blocking finding/);
+});
+
+test("resume: a run stopped by a provider outage continues without redoing finished steps", async () => {
+  let fail = true;
+  const calls: string[] = [];
+  const phases: Record<string, (o: AgentCall) => void> = { spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE, review: REVIEW_OK };
+  setAgentRunner((o) => {
+    calls.push(o.phase);
+    if (fail && o.phase === "unit-code") return { ...out(1), providerError: "provider.free-limit: quota" };
+    phases[o.phase]?.(o);
+    return out();
+  });
+  const opts = { src: SRC, task: TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT };
+  const r1 = await runFeature(opts);
+  assert.equal(r1.status, "escalated");
+  assert.match(r1.reason!, /provider\.free-limit/);
+  assert.deepEqual(calls, ["spec", "plan", "unit-test", "unit-code"]);
+
+  fail = false; calls.length = 0;
+  const r2 = await runFeature({ ...opts, resume: r1.runDir });
+  assert.equal(r2.status, "done", r2.reason);
+  assert.equal(r2.runDir, r1.runDir);
+  assert.deepEqual(calls, ["unit-code", "review"]); // spec, plan and the red tests were not redone
+  const a = readAudit(r2.runDir);
+  assert.equal(a.filter((s) => s.step === "approve-plan").length, 1); // already approved: not asked again
+  assert.equal(a.filter((s) => s.step === "baseline").length, 1);
+  assert.ok(a.some((s) => s.step === "resume"));
+  assert.ok(r2.usage.input >= 10 * 6, "spend of the first attempt still counts"); // spec, plan, unit-test, failed unit-code (10 in each) + resumed calls
+  assert.equal(r2.newTests.length, 2);
+});
+
+test("resume: a folder with nothing to resume is refused", async () => {
+  await assert.rejects(() => runFeature({ src: SRC, task: TASK, auto: true, modelsPath: `${ROOT}/models.json`, resume: `${ROOT}/no-such-run` }), /nothing to resume/);
+});
+
+test("resume: a chore stopped after its plan is approved continues at the edit", async () => {
+  let fail = true;
+  const calls: string[] = [];
+  setAgentRunner((o) => {
+    calls.push(o.phase);
+    if (fail && o.phase === "chore") return { ...out(1), providerError: "provider.free-limit: quota" };
+    if (o.phase === "chore-plan") CH_PLAN(o);
+    if (o.phase === "chore") appendFileSync(resolve(o.dir, "src/coupon.ts"), "\nexport const _n = 1;\n");
+    if (o.phase === "review") REVIEW_OK(o);
+    return out();
+  });
+  const r1 = await runCh();
+  assert.equal(r1.status, "escalated");
+  fail = false; calls.length = 0;
+  const r2 = await runChore({ src: SRC, task: CH_TASK, auto: true, modelsPath: `${ROOT}/models.json`, resume: r1.runDir });
+  assert.equal(r2.status, "done", r2.reason);
+  assert.deepEqual(calls, ["chore", "review"]);
 });
 
 test("router fallback: model is used only for unclear tasks, never overrides rules, bad answers go to a human", async () => {

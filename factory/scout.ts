@@ -8,7 +8,7 @@ const CODE = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".jav
 const LANG: Record<string, string> = { ".ts": "TypeScript", ".tsx": "TypeScript", ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript", ".py": "Python", ".java": "Java", ".kt": "Kotlin", ".go": "Go", ".rs": "Rust", ".rb": "Ruby", ".cs": "C#", ".php": "PHP" };
 
 // `text` has comments and string literals blanked out, so words inside strings or comments never count as code evidence.
-interface FileInfo { path: string; ext: string; lines: number; text: string; raw: string }
+export interface FileInfo { path: string; ext: string; lines: number; text: string; raw: string }
 
 const stripNoise = (s: string) => s
   .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -16,7 +16,7 @@ const stripNoise = (s: string) => s
   .replace(/(^|[^:"'])\/\/.*$/gm, "$1")
   .replace(/^\s*#.*$/gm, ""); // python/shell style comments
 
-function walk(root: string, dir = root, out: FileInfo[] = []): FileInfo[] {
+export function walk(root: string, dir = root, out: FileInfo[] = []): FileInfo[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (SKIP.has(e.name) || e.name.startsWith(".")) continue; // hidden folders are tooling or scratch, not the product
     const p = join(dir, e.name);

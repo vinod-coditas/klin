@@ -53,6 +53,16 @@ if (cmd === "eval-review") {
   console.log(JSON.stringify(r, null, 2));
   process.exit(r.inconclusive ? 3 : r.falsePositives || r.results.some((x) => !x.pass) ? 1 : 0);
 }
+if (cmd === "resume" && arg) { // continue a feature, chore or new-project run that stopped (provider outage, quota, crash)
+  const fs = await import("node:fs");
+  const meta = JSON.parse(fs.readFileSync(`${arg}/run.json`, "utf8"));
+  const flow = await import("./featureflow.ts");
+  const o = { src: meta.src, task: meta.task, resume: arg, auto: process.argv.includes("--auto") };
+  const r = await (meta.kind === "chore" ? flow.runChore(o) : meta.kind === "new-project" ? flow.runNewProject(o) : meta.kind === "feature" ? flow.runFeature(o) : Promise.reject(new Error(`resume is not supported for ${meta.kind} runs; start a new run`)));
+  console.log(JSON.stringify({ status: r.status, reason: r.reason, runDir: r.runDir }, null, 2));
+  if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir);
+  process.exit(r.status === "done" ? 0 : 1);
+}
 if (cmd === "chore" && arg) {
   const { runChore } = await import("./featureflow.ts");
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
@@ -68,6 +78,18 @@ if (cmd === "new-project" && arg) { // arg: a folder holding task.json; the proj
   console.log(JSON.stringify({ ...r, units: r.units.map((u) => `${u.id} ${u.status ?? "pending"}: ${u.title}`) }, null, 2));
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir);
   process.exit(r.status === "done" ? 0 : 1);
+}
+if (cmd === "practices" && arg) {
+  const { adopt } = await import("./practices.ts");
+  const r = await adopt(arg, { auto: process.argv.includes("--auto") });
+  console.log(`adopted ${r.adopted.length + r.confirmed.length} rule(s) (${r.confirmed.length} confirmed by a human); ${r.unconfirmed.length} doubtful left unconfirmed (${r.asked}); stored in ${r.file}`);
+  for (const c of [...r.adopted, ...r.confirmed]) console.log(`  + ${c.rule} (${c.n}/${c.of})`);
+  for (const c of r.unconfirmed) console.log(`  ? ${c.rule} (${c.n}/${c.of}, not adopted)`);
+  process.exit(0);
+}
+if (cmd === "kb" && arg) {
+  console.log((await import("./codekb.ts")).buildKb(arg, 12000));
+  process.exit(0);
 }
 if (cmd === "profile" && arg) {
   console.log((await import("./scout.ts")).profile(arg));

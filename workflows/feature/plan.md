@@ -9,6 +9,7 @@ Rules:
 - Use ONE unit when the feature is a single function or a small change. Split only when the later unit adds behaviour the earlier units do not already implement.
 - Each unit's tests are written before its code and must FAIL until that unit's code exists. So a unit must not be fully implemented by an earlier unit, and edge cases of the same function belong in the same unit as the function.
 - Never add a unit that only checks existing behaviour still works (for example "existing functions unchanged"). A final regression run over all tests already does that.
+- Optional `"dependsOn": ["u1"]` on a unit that needs an earlier unit; it may name only units listed before it.
 - `id` is `u1`, `u2`, ...; `testFile` is `test/<id>.test.ts`.
 - Edit nothing except files under `.factory/`.
 

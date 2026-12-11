@@ -390,3 +390,129 @@ test("models: undefined tier and bad model id are errors; same model for reviewe
   const same = { tiers: { t: "p/m" }, agents: { coder: "t", reviewer: "t" }, limits: bad.limits };
   assert.equal(validate(same).warnings.length, 1);
 });
+
+test("codekb: import graph, exports, test map, untested files, and a cache that follows the code", async () => {
+  const { buildKb, knowledge } = await import("./codekb.ts");
+  const { mkdirSync, writeFileSync, rmSync, readdirSync } = await import("node:fs");
+  const d = ".factory/test-codekb/repo", cache = ".factory/test-codekb/cache";
+  rmSync(".factory/test-codekb", { recursive: true, force: true });
+  mkdirSync(`${d}/src`, { recursive: true }); mkdirSync(`${d}/test`, { recursive: true });
+  writeFileSync(`${d}/package.json`, JSON.stringify({ name: "x", type: "module", main: "src/index.ts" }));
+  writeFileSync(`${d}/src/money.ts`, "export function round2(n: number) { return n; }\n");
+  writeFileSync(`${d}/src/cart.ts`, 'import { round2 } from "./money.ts";\nexport function total() { return round2(1); }\n');
+  writeFileSync(`${d}/src/lonely.ts`, "export const lonely = 1;\n");
+  writeFileSync(`${d}/src/index.ts`, 'export * from "./cart.ts";\n');
+  writeFileSync(`${d}/test/cart.test.ts`, 'import { total } from "../src/cart.ts";\nimport "node:test";\n');
+  const kb = buildKb(d);
+  assert.match(kb, /Entry points:.*src\/index\.ts/);
+  assert.match(kb, /`src\/money\.ts`: exports round2; imports -; imported by src\/cart\.ts/);
+  assert.match(kb, /test\/cart\.test\.ts -> src\/cart\.ts/);
+  assert.match(kb, /no test imports directly.*src\/lonely\.ts/);
+  assert.doesNotMatch(kb.split("no test imports directly")[1].split("\n")[0], /src\/cart\.ts/); // covered by a test
+  // cache: same code -> same file reused; changed code -> new file
+  knowledge(d, cache); knowledge(d, cache);
+  assert.equal(readdirSync(cache).length, 1);
+  writeFileSync(`${d}/src/lonely.ts`, "export const lonely = 2;\n");
+  knowledge(d, cache);
+  assert.equal(readdirSync(cache).length, 2);
+  // the size cap holds on a large repo and says what was left out
+  for (let i = 0; i < 80; i++) writeFileSync(`${d}/src/m${i}.ts`, `export const v${i} = ${i};\n`);
+  const big = buildKb(d, 3000);
+  assert.ok(big.length < 3600);
+  assert.match(big, /more modules not shown/);
+});
+
+test("practices: clear rules adopted, doubtful ones asked, unanswered never guessed, rules scoped to their repo", async () => {
+  const { discover, adopt, loadPractices, verdict } = await import("./practices.ts");
+  const { mkdirSync, writeFileSync, rmSync, readFileSync } = await import("node:fs");
+  rmSync(".factory/test-practices", { recursive: true, force: true });
+  const repo = ".factory/test-practices/repo", other = ".factory/test-practices/other", base = ".factory/test-practices/store";
+  mkdirSync(`${repo}/src`, { recursive: true }); mkdirSync(`${repo}/test`, { recursive: true });
+  // 10 files: all 2-space + semicolons + .ts imports; quotes 7 double / 3 single (doubtful); one uses console.log (9/10 clean = clear)
+  for (let i = 0; i < 10; i++) {
+    const q = i < 7 ? '"' : "'";
+    writeFileSync(`${repo}/src/mod-${i}.ts`, `import { a } from ${q}./other-${i}.ts${q};\nexport function f${i}() {\n  const x = 1;\n  const y = 2;\n  ${i === 0 ? "console.log(x);\n  " : ""}return x;\n}\n`);
+  }
+  for (let i = 0; i < 3; i++) writeFileSync(`${repo}/test/t${i}.test.ts`, 'import "node:test";\n');
+  const cands = discover(repo);
+  const by = (id: string) => cands.find((c) => c.id === id)!;
+  assert.equal(verdict(by("indent")), "clear");
+  assert.equal(by("indent").rule, "Indent with 2 spaces.");
+  assert.equal(verdict(by("semicolons")), "clear");
+  assert.equal(by("import-ext").rule, "Relative imports include the file extension.");
+  assert.equal(verdict(by("console")), "clear"); // 9 of 10
+  assert.equal(verdict(by("quotes")), "doubtful"); // 7 of 10
+  assert.equal(by("quotes").n, 7);
+  assert.equal(by("test-location").rule, "Put tests in a top-level test folder.");
+
+  // human says yes to the doubtful one
+  let asked: string[] = [];
+  const yes = async (_a: boolean, qs: string[]) => { asked = qs; return { answers: qs.map(() => "y"), mode: "human" as const }; };
+  const r1 = await adopt(repo, { auto: false, base, askFn: yes });
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /double quotes.*7 of 10 files, 70%/);
+  assert.equal(r1.confirmed.length, 1);
+  assert.match(loadPractices(repo, base), /PRAC-quotes: Use double quotes/);
+  // human says no -> not adopted but recorded as not adopted
+  const no = async (_a: boolean, qs: string[]) => ({ answers: qs.map(() => "n"), mode: "human" as const });
+  const r2 = await adopt(repo, { auto: false, base, askFn: no });
+  assert.equal(r2.unconfirmed.length, 1);
+  assert.doesNotMatch(loadPractices(repo, base), /quotes/);
+  assert.match(readFileSync(r2.file, "utf8"), /not adopted/);
+  // no human available (auto): clear rules only, doubtful never guessed
+  const r3 = await adopt(repo, { auto: true, base });
+  assert.equal(r3.confirmed.length, 0);
+  assert.doesNotMatch(loadPractices(repo, base), /quotes/);
+  assert.match(loadPractices(repo, base), /PRAC-indent/);
+  // another repo gets nothing; too few files is not a convention
+  mkdirSync(other, { recursive: true });
+  writeFileSync(`${other}/a.ts`, "export const a = 1;\n");
+  assert.equal(loadPractices(other, base), "");
+  assert.deepEqual(discover(other), []);
+});
+
+test("plan validation, criteria parsing, PR sections", async () => {
+  const { validPlan, criteriaFrom } = await import("./featureflow.ts");
+  const { section } = await import("./pr.ts");
+  const u = (id: string, dependsOn?: string[]) => ({ id, title: id, acceptance: ["a"], testFile: `test/${id}.test.ts`, dependsOn });
+  assert.equal(validPlan([u("u1"), u("u2", ["u1"])], 4), true);
+  assert.equal(validPlan([u("u1", ["u2"]), u("u2")], 4), false); // depends on a LATER unit: not executable in order
+  assert.equal(validPlan([u("u1", ["nope"])], 4), false);
+  assert.equal(validPlan([u("u1"), u("u1")], 4), false); // duplicate id
+  assert.equal(validPlan([], 4), false);
+  assert.equal(validPlan([u("u1"), u("u2"), u("u3")], 2), false); // over the unit cap
+  const spec = "# Spec\n## Goal\nx\n## Acceptance criteria\n1. expired code leaves total\n2. valid on expiry day\n- bullet three\n## Out of scope\n- nothing\n## Assumptions\n- dates are ISO\n- UTC\n";
+  assert.deepEqual(criteriaFrom(spec), ["expired code leaves total", "valid on expiry day", "bullet three"]);
+  assert.deepEqual(criteriaFrom("- Acceptance criteria:\n  1. one\n- Out of scope: x\n"), ["one"]);
+  assert.deepEqual(criteriaFrom("no criteria here"), []);
+  assert.equal(section(spec, "Assumptions"), "- dates are ISO\n- UTC");
+  assert.equal(section(spec, "Goal"), "x");
+  assert.equal(section(spec, "Missing"), "");
+});
+
+test("lessons: taken from the run's own records, deduplicated, capped, scoped to the repo, shown to later runs", async () => {
+  const { lessonsFrom, recordLessons, loadLessons } = await import("./lessons.ts");
+  const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  rmSync(".factory/test-lessons", { recursive: true, force: true });
+  const run = ".factory/test-lessons/run", base = ".factory/test-lessons/store";
+  mkdirSync(run, { recursive: true });
+  writeFileSync(`${run}/result.json`, JSON.stringify({ status: "escalated", reason: "review still has 1 blocking finding(s)" }));
+  writeFileSync(`${run}/audit.jsonl`, [
+    { step: "unit-code", agent: "coder", violations: ["test/a.test.ts"] },
+    { step: "review", round: 1, items: ["major/quality: duplicated logic", "minor/quality: naming"] },
+    { step: "baseline", passed: 3 },
+  ].map((x) => JSON.stringify(x)).join("\n"));
+  writeFileSync(`${run}/state.json`, JSON.stringify({ hypotheses: [{ cause: "off by one", status: "rejected", evidence: "boundary ok" }, { cause: "fine", status: "confirmed" }] }));
+  const ls = lessonsFrom(run);
+  assert.equal(ls.length, 4);
+  assert.ok(ls.some((l) => /may not touch: test\/a\.test\.ts/.test(l)));
+  assert.ok(ls.some((l) => /reviewer flagged: major\/quality: duplicated logic/.test(l)));
+  assert.ok(!ls.some((l) => /naming/.test(l))); // minor findings are not lessons
+  assert.ok(ls.some((l) => /hypothesis was rejected: off by one/.test(l)));
+  recordLessons("repoA", run, base); recordLessons("repoA", run, base); // same run twice: no duplicates
+  assert.equal(loadLessons("repoA", base).split("\n").filter((l) => l.startsWith("- ")).length, 4);
+  assert.equal(loadLessons("repoB", base), "");
+  assert.match(loadLessons("repoA", base), /Lessons from earlier runs/);
+  writeFileSync(`${run}/result.json`, JSON.stringify({ status: "done" })); writeFileSync(`${run}/audit.jsonl`, ""); writeFileSync(`${run}/state.json`, "{}");
+  assert.deepEqual(lessonsFrom(run), []); // a clean run teaches nothing
+});

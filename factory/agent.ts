@@ -4,11 +4,11 @@ import type { RunResult } from "./sandbox.ts";
 
 import { standardsFor } from "./standards.ts";
 
-export function renderPrompt(workflow: string, step: string, vars: Record<string, string>): string {
+export function renderPrompt(workflow: string, step: string, vars: Record<string, string>, extra = ""): string {
   // fix, new-project and chore reuse the feature prompts for shared steps (unit-test, unit-code, review, review-fix) unless they have their own
   const own = `workflows/${workflow}/${step}.md`;
   const tpl = readFileSync(existsSync(own) ? own : `workflows/feature/${step}.md`, "utf8");
-  return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? "") + standardsFor(step);
+  return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? "") + standardsFor(step) + extra;
 }
 
 export interface Usage { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; cost: number; steps: number }
