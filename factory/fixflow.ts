@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { route } from "./router.ts";
 import type { Task } from "./router.ts";
 import { loadModels } from "./models.ts";
+import { blocking, formatFindings, runReview } from "./review.ts";
 import { newFixState, canPatch, recordPatch, onVerifyFailed, regressionDiff } from "./fix.ts";
 import type { FixState, Hypothesis, Diff } from "./fix.ts";
 import { prepareWorkdir } from "./sandbox.ts";
@@ -140,23 +141,44 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
     const p = step(c, "patch", "coder", { hypothesisId: h.id, cause: h.cause, evidence: h.evidence ?? "", failingTest });
     recordPatch(c.state);
 
-    const after = runTests(c.work);
-    let afterSonar: { key: string; rule: string; where: string; message: string }[] = [];
-    if (sonarCfg) {
-      try {
-        afterSonar = await analyze(c.work, sonarKey, sonarCfg);
-      } catch (e) {
-        // fail closed: an unverifiable fix is escalated to a human, not passed
-        audit(c, { step: "sonar-verify", error: String((e as Error).message).slice(0, 300) });
-        return finish(c, "escalated", `Sonar gate could not run after the patch: ${String((e as Error).message).slice(0, 200)}`, { changed: p.changed });
-      }
+    // verify = full tests + Sonar + regression diff against the recorded baseline (rerun after every review rework)
+    const verify = async () => {
+      const after = runTests(c.work);
+      let afterSonar: { key: string; rule: string; where: string; message: string }[] = [];
+      if (sonarCfg) afterSonar = await analyze(c.work, sonarKey, sonarCfg);
+      const afterSnap = { passed: after.passed, failed: after.failed, flaky: c.state.baseline!.flaky, sonarIssues: afterSonar.map((i) => i.key) };
+      const diff = regressionDiff(c.state.baseline!, afterSnap, failingTest);
+      const newSonar = afterSonar.filter((i) => diff.newSonarIssues.includes(i.key)).map((i) => `${i.rule} ${i.where} ${i.message}`);
+      return { diff, newSonar };
+    };
+    let v: Awaited<ReturnType<typeof verify>>;
+    try { v = await verify(); } catch (e) {
+      // fail closed: an unverifiable fix is escalated to a human, not passed
+      audit(c, { step: "sonar-verify", error: String((e as Error).message).slice(0, 300) });
+      return finish(c, "escalated", `Sonar gate could not run after the patch: ${String((e as Error).message).slice(0, 200)}`, { changed: p.changed });
     }
-    const afterSnap = { passed: after.passed, failed: after.failed, flaky: c.state.baseline!.flaky, sonarIssues: afterSonar.map((i) => i.key) };
-    const diff = regressionDiff(c.state.baseline!, afterSnap, failingTest);
-    const newSonar = afterSonar.filter((i) => diff.newSonarIssues.includes(i.key)).map((i) => `${i.rule} ${i.where} ${i.message}`);
+    const { diff, newSonar } = v;
     audit(c, { step: "regression-diff", ...diff, newSonar, patchViolations: p.bad });
     if (diff.ok && !p.bad.length) {
-      return finish(c, "fixed", undefined, { diff, changed: p.changed });
+      // code review: findings decide. Blocker/major go back to the coder with tests locked; the whole verification reruns after each rework.
+      for (let round = 1; ; round++) {
+        if (overBudget(c)) return finish(c, "escalated", `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`, { changed: p.changed });
+        const rv = runReview(c, "fix", { src: opts.src, vars, maxAttempts: maxRetries });
+        if (!rv.parsed) return finish(c, "escalated", `reviewer produced no valid review after ${maxRetries} attempts`, { changed: p.changed });
+        const must = blocking(rv.findings);
+        audit(c, { step: "review", round, findings: rv.findings.length, blocking: must.length, items: rv.findings.map((f) => `${f.severity}/${f.category}: ${f.message.slice(0, 120)}`) });
+        if (!must.length) return finish(c, "fixed", undefined, { diff, changed: p.changed });
+        if (round > models.limits.maxCycles) return finish(c, "escalated", `review still has ${must.length} blocking finding(s) after ${models.limits.maxCycles} rework round(s): ${must.map((f) => f.message.slice(0, 80)).join(" | ")}`, { changed: p.changed });
+        const pre = resolve(runDir, `pre-review-fix-${round}`);
+        saveCopy(c.work, pre);
+        const rs = step(c, "review-fix", "coder", { ...vars, findings: formatFindings(must) });
+        if (rs.bad.length) { restore(pre, c.work, rs.bad, []); return finish(c, "escalated", `review rework changed test files (${rs.bad.join(", ")}); rolled back`, { changed: p.changed }); }
+        let again: Awaited<ReturnType<typeof verify>>;
+        try { again = await verify(); } catch (e) { return finish(c, "escalated", `Sonar gate could not run after review rework: ${String((e as Error).message).slice(0, 200)}`, { changed: p.changed }); }
+        audit(c, { step: "regression-diff", afterReview: round, ...again.diff, newSonar: again.newSonar });
+        if (!again.diff.ok || again.newSonar.length) return finish(c, "escalated", `after review rework: ${again.diff.newlyFailing.length ? "newly failing: " + again.diff.newlyFailing.join(", ") : again.diff.reproPasses ? "" : "repro no longer passes"} ${again.newSonar.length ? "new Sonar issues" : ""}`.trim(), { changed: p.changed });
+        Object.assign(diff, again.diff);
+      }
     }
     if (newSonar.length) c.state.hypotheses.find((x) => x.id === h.id)!.evidence += `\nsonar: ${newSonar.join("; ")}`;
     onVerifyFailed(c.state, p.bad.length ? `patch touched forbidden files: ${p.bad.join(", ")}` : `newly failing: ${diff.newlyFailing.join(", ") || "none"}; repro passes: ${diff.reproPasses}`);

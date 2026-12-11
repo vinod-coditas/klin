@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { emptyUsage, setAgentRunner } from "./agent.ts";
 import type { AgentCall } from "./agent.ts";
 import { loadModels } from "./models.ts";
+import { runFix } from "./fixflow.ts";
 import { runChore, runFeature, runNewProject } from "./featureflow.ts";
 
 // Scripted agents drive the real orchestrator (Docker test runs included) so we test its checks, not a model.
@@ -213,6 +214,46 @@ test("chore: a plan that says it changes behaviour is handed to a human", async 
   script({ "chore-plan": (o) => w(o, ".factory/chore-plan.md", "NOT A CHORE: needs a new discount rule") });
   const r = await runCh();
   assert.equal(r.status, "needs-human");
+});
+
+const FIX_SRC = "evals/fixtures/seeded-bug-1";
+const FIX_TASK = JSON.parse(readFileSync(`${FIX_SRC}/task.json`, "utf8"));
+const fixScript = (extra: Record<string, (o: AgentCall) => void>) => script({
+  reproduce: (o) => w(o, "test/repro.test.ts", `import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport { lineTotal } from "../src/price.ts";\ntest("exactly 10 items get the bulk discount", () => { assert.equal(lineTotal(10, 2), 18); });\n`),
+  hypothesize: (o) => w(o, ".factory/hypotheses.json", JSON.stringify([{ cause: "threshold uses > instead of >=", prediction: "lineTotal(10,2) is 20" }])),
+  "test-hypotheses": (o) => w(o, ".factory/hypotheses.json", JSON.stringify([{ cause: "threshold uses > instead of >=", prediction: "lineTotal(10,2) is 20", status: "confirmed", evidence: "src/price.ts uses qty > BULK_THRESHOLD" }])),
+  patch: (o) => { const f = resolve(o.dir, "src/price.ts"); writeFileSync(f, readFileSync(f, "utf8").replace("qty > BULK_THRESHOLD", "qty >= BULK_THRESHOLD")); },
+  ...extra,
+});
+const runFx = () => runFix({ src: FIX_SRC, task: FIX_TASK, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+
+test("fix review: a blocking finding is reworked, the fix is re-verified, then the review approves", async () => {
+  let reviews = 0;
+  fixScript({
+    review: (o) => w(o, ".factory/review.json", JSON.stringify({ findings: ++reviews === 1 ? [finding("major")] : [] })),
+    "review-fix": (o) => appendFileSync(resolve(o.dir, "src/price.ts"), "\n// threshold is inclusive\n"),
+  });
+  const r = await runFx();
+  assert.equal(r.status, "fixed", r.reason);
+  assert.equal(reviews, 2);
+  assert.equal(readAudit(r.runDir).filter((s) => s.step === "regression-diff").length, 2); // re-verified after the rework
+});
+
+test("fix review: a rework that edits tests is rolled back and escalated", async () => {
+  fixScript({
+    review: (o) => w(o, ".factory/review.json", JSON.stringify({ findings: [finding("blocker")] })),
+    "review-fix": (o) => appendFileSync(resolve(o.dir, "test/repro.test.ts"), "\n// weakened\n"),
+  });
+  const r = await runFx();
+  assert.equal(r.status, "escalated");
+  assert.match(r.reason!, /rework changed test files/);
+});
+
+test("fix review: findings that never clear escalate instead of shipping", async () => {
+  fixScript({ review: (o) => w(o, ".factory/review.json", JSON.stringify({ findings: [finding("blocker")] })), "review-fix": () => {} });
+  const r = await runFx();
+  assert.equal(r.status, "escalated");
+  assert.match(r.reason!, /still has 1 blocking finding/);
 });
 
 test("router fallback: model is used only for unclear tasks, never overrides rules, bad answers go to a human", async () => {

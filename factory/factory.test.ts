@@ -344,6 +344,39 @@ test("doctor: model smoke check reports ok, provider error, and names hosts the 
   } finally { setAgentRunner(undefined); }
 });
 
+test("review eval: scoring flags missed defects and false positives, never trusts self-verdicts", async () => {
+  const { score, CASES } = await import("./revieweval.ts");
+  const f = (severity: string, message: string) => ({ severity, category: "quality", message }) as never;
+  const clean = CASES[0], dup = CASES.find((c) => c.name.startsWith("duplicated"))!;
+  assert.equal(score(clean, []).pass, true);
+  assert.equal(score(clean, [f("minor", "naming")]).pass, true); // minor findings do not block
+  assert.equal(score(clean, [f("major", "x")]).pass, false); // false positive
+  assert.equal(score(dup, []).pass, false); // missed
+  assert.equal(score(dup, [f("minor", "duplicated logic")]).pass, false); // right topic but too weak to block
+  assert.equal(score(dup, [f("major", "Duplicated logic of applyCoupon")]).pass, true);
+  assert.ok(CASES.length >= 5 && CASES.filter((c) => !("clean" in c.expect)).length >= 4);
+});
+
+test("backlog: add, route, and hide tasks that already have a run", async () => {
+  const { addTask, listBacklog, runBacklogItem } = await import("./backlog.ts");
+  const { mkdirSync, rmSync, writeFileSync } = await import("node:fs");
+  const dir = ".factory/test-backlog", runs = ".factory/test-backlog-runs";
+  rmSync(dir, { recursive: true, force: true }); rmSync(runs, { recursive: true, force: true });
+  const a = addTask({ title: "Fix crash when the cart is empty", src: "x" }, dir);
+  assert.equal(addTask({ title: "Fix crash when the cart is empty" }, dir), a + "-2"); // no overwrite
+  addTask({ title: "Add CSV export endpoint" }, dir);
+  assert.throws(() => addTask({ title: "  " }, dir), /needs a title/);
+  let items = listBacklog(dir, runs);
+  assert.equal(items.length, 3);
+  assert.equal(items.find((i) => i.id === a)!.type, "fix");
+  mkdirSync(`${runs}/fix-1`, { recursive: true });
+  writeFileSync(`${runs}/fix-1/run.json`, JSON.stringify({ kind: "fix", task: { title: "Fix crash when the cart is empty" } }));
+  items = listBacklog(dir, runs);
+  assert.equal(items.length, 1); // both tasks with that title are picked up
+  assert.equal(items[0].title, "Add CSV export endpoint");
+  await assert.rejects(() => runBacklogItem(items[0].id, true, dir), /no \"src\"/); // never guesses a repo
+});
+
 test("models: a UTF-8 BOM in models.json does not break loading", async () => {
   const { writeFileSync, mkdirSync } = await import("node:fs");
   mkdirSync(".factory/test-runs", { recursive: true });

@@ -56,7 +56,7 @@ export function lintHarness(root = "."): string[] {
   } else bad.push(`${SKILL} is missing`);
 
   for (const [wf, phases] of Object.entries(AGENT_STEPS)) for (const ph of phases) {
-    const shared = wf !== "fix" && existsSync(resolve(root, "workflows", "feature", `${ph}.md`)); // same fallback as renderPrompt
+    const shared = existsSync(resolve(root, "workflows", "feature", `${ph}.md`)); // same fallback as renderPrompt
     if (!shared && !existsSync(resolve(root, "workflows", wf, `${ph}.md`))) bad.push(`workflows/${wf}/${ph}.md is missing`);
   }
 
@@ -72,7 +72,7 @@ export function lintHarness(root = "."): string[] {
 
 // Steps that call an agent and therefore need a prompt file.
 const AGENT_STEPS: Record<string, string[]> = {
-  fix: ["reproduce", "hypothesize", "test-hypotheses", "patch"],
+  fix: ["reproduce", "hypothesize", "test-hypotheses", "patch", "review", "review-fix"],
   feature: ["spec", "plan", "unit-test", "unit-code", "review", "review-fix"],
   chore: ["chore-plan", "chore", "review", "review-fix"],
   "new-project": ["spec", "architecture", "e2e-test", "plan", "unit-test", "unit-code", "review", "review-fix"],

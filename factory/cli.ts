@@ -35,6 +35,24 @@ if (cmd === "feature" && arg) {
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "done" ? 0 : 1);
 }
+if (cmd === "backlog") {
+  const b = await import("./backlog.ts");
+  const flag = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
+  if (arg === "add") { console.log(b.addTask({ title: process.argv[4], body: flag("body"), src: flag("src") })); process.exit(0); }
+  if (arg === "list") { for (const i of b.listBacklog()) console.log(`${i.id}  [${i.type} ${i.size}]  ${i.title}`); process.exit(0); }
+  if (arg === "run" && process.argv[4]) { const r = await b.runBacklogItem(process.argv[4], process.argv.includes("--auto")); console.log(JSON.stringify({ status: r.status, reason: r.reason, runDir: r.runDir }, null, 2)); process.exit(r.status === "done" || r.status === "fixed" ? 0 : 1); }
+  console.error("usage: backlog add <title> [--body=..] [--src=<repo dir>] | list | run <id> [--auto]"); process.exit(2);
+}
+if (cmd === "eval-review") {
+  const { reviewEval } = await import("./revieweval.ts");
+  const model = process.argv.find((a) => a.startsWith("--model="))?.slice(8);
+  const r = reviewEval({ model });
+  const fs = await import("node:fs");
+  fs.mkdirSync("evals/results", { recursive: true });
+  if (!r.inconclusive) fs.writeFileSync(`evals/results/review-${new Date().toISOString().replace(/[:.]/g, "-")}.json`, JSON.stringify(r, null, 2));
+  console.log(JSON.stringify(r, null, 2));
+  process.exit(r.inconclusive ? 3 : r.falsePositives || r.results.some((x) => !x.pass) ? 1 : 0);
+}
 if (cmd === "chore" && arg) {
   const { runChore } = await import("./featureflow.ts");
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));

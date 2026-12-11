@@ -19,14 +19,11 @@
     "fix": "node --experimental-strip-types factory/cli.ts fix",
     "eval:router": "node --experimental-strip-types factory/cli.ts eval-router",
     "eval": "node --experimental-strip-types factory/cli.ts eval",
-    "sonar:selftest": "node --experimental-strip-types factory/cli.ts sonar-selftest"
+    "sonar:selftest": "node --experimental-strip-types factory/cli.ts sonar-selftest",
+    "eval:review": "node --experimental-strip-types factory/cli.ts eval-review"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
     "typescript": "^5.9.3"
   }
 }
-
-
-
-

@@ -117,6 +117,13 @@ Built but not exercised by a real run: run/monitor board (`factory ui`), adapter
 - new-project: PRD -> architecture (approved) -> acceptance tests first (test/e2e.test.ts, every name starts with "e2e: ", must fail) -> plan (1-6 units) -> the feature unit loop -> final gate (acceptance tests must be green) -> review. Starts from the dependency-free scaffold in templates/node-ts (the sandbox has no package registry). Verified with scripted agents only; no real-model run yet.
 - chore: plan (flags "NOT A CHORE:" requests to a human) -> one edit with test files locked -> all baseline tests must still pass -> same final gate and review. Verified with scripted agents only. It cannot add tests; a chore that needs new tests is a feature.
 
+- Review also runs in the fix flow, after the regression gate; every rework reruns tests, Sonar and the regression diff against the recorded baseline. Scripted tests only.
+- Backlog: one JSON file per task in backlog/ (title, body, src). The board shows it as the first column; a task leaves the backlog when a run with the same title exists, so run folders stay the only state. CLI: backlog add|list|run. The router picks the workflow; unclear tasks are never guessed.
+- Per-agent eval for the reviewer (npm run eval:review): 6 coupon-code cases, 1 clean (must not block) and 5 planted defects (must be blocked as blocker/major). Deterministic scoring; INCONCLUSIVE when the provider is down. Not yet run with a real model.
+
+## Decision: copy, not git worktree
+Each run works on a plain copy of the target folder, not a git worktree. A worktree needs a git repo, and its .git pointer lives outside the one folder the container mounts, which would force mounting more of the host. A copy works for any folder, keeps the container to one mount, and the verified result still lands as a branch via apply (never committed for you).
+
 ## Open items
 - Coditas standards and build process (to be provided).
 - Event-day model/provider; demo stack and brownfield repo. Then: rerun the feature fixture, the fix eval and the router eval with the real model.
