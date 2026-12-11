@@ -323,6 +323,26 @@ test("resume: a chore stopped after its plan is approved continues at the edit",
   assert.deepEqual(calls, ["chore", "review"]);
 });
 
+test("stack standards: an approving reviewer cannot let a forbidden dependency through; the coder is sent back", async () => {
+  const addDep = (o: AgentCall, on: boolean) => {
+    const f = resolve(o.dir, "package.json");
+    const j = JSON.parse(readFileSync(f, "utf8"));
+    j.dependencies = on ? { jsonwebtoken: "9" } : {};
+    writeFileSync(f, JSON.stringify(j));
+  };
+  let reviews = 0, fixPrompt = "";
+  script({
+    spec: SPEC, plan: PLAN, "unit-test": REDTEST,
+    "unit-code": (o) => { GOOD_CODE(o); addDep(o, true); },
+    review: (o) => { reviews++; REVIEW_OK(o); }, // the model reviewer sees nothing wrong
+    "review-fix": (o) => { fixPrompt = o.prompt; addDep(o, false); },
+  });
+  const r = await run();
+  assert.equal(r.status, "done", r.reason);
+  assert.equal(reviews, 2); // blocked once by the stack check, approved after the rework
+  assert.match(fixPrompt, /AUTH-1: adds the dependency "jsonwebtoken"/);
+});
+
 test("router fallback: model is used only for unclear tasks, never overrides rules, bad answers go to a human", async () => {
   const { routeTask, parseClassification } = await import("./classify.ts");
   const calls: string[] = [];

@@ -2,6 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { writePatch } from "./apply.ts";
 import { readJson, step } from "./runtime.ts";
+import { stackFindings } from "./stack.ts";
 import type { BaseCtx } from "./runtime.ts";
 
 export type Severity = "blocker" | "major" | "minor";
@@ -41,7 +42,8 @@ export function runReview(c: BaseCtx, workflow: string, o: { src: string; vars: 
     rmSync(file, { force: true }); // never accept a stale review
     step(c, workflow, "review", "reviewer", { ...o.vars, spec: spec || "(no written spec)", diff });
     const findings = parseReview(readJson(file));
-    if (findings) return { parsed: true, findings };
+    // the stack standards are checked by code, not left to the reviewer's attention
+    if (findings) return { parsed: true, findings: [...stackFindings(o.src, c.work), ...findings] };
   }
   return { parsed: false, findings: [] };
 }

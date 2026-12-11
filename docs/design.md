@@ -134,6 +134,13 @@ Compared against AI-DLC v2.12 (5 phases, 33 stages); we kept our mechanical chec
 - Lessons (factory/lessons.ts): escalations, forbidden-file attempts, review findings and rejected hypotheses from past runs on a repo are stored and shown to later runs (last 10, no model involved).
 Not taken: Operations phase, market research, mob rituals, per-unit security and performance design stages (covered by standards plus the reviewer).
 
+## Coditas stack standards (Potato, Sunset UI)
+Given at kickoff as examples of project standards a factory should know and check on its own. Read from the docs while signed in (2026-12-11): Potato is an OAuth 2.0 / OIDC Authorization Code flow with PKCE (S256) at potato.coditas.org, @coditas.com accounts only; Sunset UI is @coditas-ai/sunset-ui from the private registry npm.therixai.com, a sealed library (no className, style, asChild or render), with its own ESLint rules and agent docs in the package.
+- Rules AUTH-1..5 and UI-1..7 in standards/coditas-stack.md reach the spec, plan, architecture, code and review steps.
+- Machine checks (factory/stack.ts, config standards/stack.json), run inside the review step as major/blocker findings so even an approving model reviewer cannot let them through and the coder is sent back: a change introduces a competing auth library or UI kit or icon set (import or package.json dependency; pre-existing ones are never blamed); a Sunset component gets className, style, asChild or render; a client secret is exposed through a NEXT_PUBLIC_, VITE_ or REACT_APP_ variable; a Potato authorization request lacks a PKCE code_challenge or a state.
+- NOT checked, only prompted: SunsetProvider and the two stylesheets at the app entry, raw colours and arbitrary Tailwind values, controlled prop pairs, X-Potato-Origin, .npmrc contents. The package ships ESLint rules for several of these (sunset/require-provider, no-raw-color, controlled-pair); running them in the gate needs the package installed.
+- Limit: the sandbox has no route to the private registry (no npm.therixai.com in egress.json, tests run with no network), so generated Sunset code cannot be installed or rendered inside the sandbox; it is checked statically and by tests that do not import the library.
+
 ## Decision: copy, not git worktree
 Each run works on a plain copy of the target folder, not a git worktree. A worktree needs a git repo, and its .git pointer lives outside the one folder the container mounts, which would force mounting more of the host. A copy works for any folder, keeps the container to one mount, and the verified result still lands as a branch via apply (never committed for you).
 
