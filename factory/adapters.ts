@@ -72,5 +72,5 @@ export function lintHarness(root = "."): string[] {
 // Steps that call an agent and therefore need a prompt file.
 const AGENT_STEPS: Record<string, string[]> = {
   fix: ["reproduce", "hypothesize", "test-hypotheses", "patch"],
-  feature: ["spec", "plan", "unit-test", "unit-code"],
+  feature: ["spec", "plan", "unit-test", "unit-code", "review", "review-fix"],
 };

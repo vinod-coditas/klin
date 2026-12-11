@@ -1,5 +1,5 @@
 ---
-applies: patch, unit-code, unit-test, reproduce
+applies: patch, unit-code, unit-test, reproduce, review, review-fix
 ---
 <!-- PLACEHOLDER rules until the Coditas engineering standards are provided. Replace this file; keep the `- **ID**: text` format. -->
 # Engineering standards

@@ -12,6 +12,7 @@ import { analyze } from "./sonar.ts";
 import { approve, ask } from "./human.ts";
 import { writeMeta } from "./pr.ts";
 import { profile } from "./scout.ts";
+import { blocking, formatFindings, runReview } from "./review.ts";
 import { audit, overBudget, readJson, saveCopy, sonarStart, spent, step } from "./runtime.ts";
 import type { BaseCtx } from "./runtime.ts";
 
@@ -140,22 +141,45 @@ export async function runFeature(opts: { src: string; task: Task; auto?: boolean
       u.status = "done";
     }
 
-    // 4. final gate: nothing that passed before may fail; no new Sonar issues
-    const end = runTests(c.work);
-    const broke = base.passed.filter((n) => !end.passed.includes(n) && !base.flaky.includes(n));
-    newTests = end.passed.filter((n) => !base.passed.includes(n));
-    let newIssues: string[] = [];
-    if (sonarCfg) {
-      try {
-        const before = new Set(base.sonarIssues);
-        newIssues = (await analyze(c.work, sonarKey, sonarCfg)).map((i) => i.key).filter((k) => !before.has(k));
-      } catch (e) {
-        return finish(c, "escalated", `Sonar gate could not run after the change: ${String((e as Error).message).slice(0, 200)}`);
+    // 4. final gate: nothing that passed before may fail; no new Sonar issues. Rerun after every review rework.
+    const gate = async (): Promise<string | undefined> => {
+      const end = runTests(c.work);
+      const broke = base.passed.filter((n) => !end.passed.includes(n) && !base.flaky.includes(n));
+      newTests = end.passed.filter((n) => !base.passed.includes(n));
+      let newIssues: string[] = [];
+      if (sonarCfg) {
+        try {
+          const before = new Set(base.sonarIssues);
+          newIssues = (await analyze(c.work, sonarKey, sonarCfg)).map((i) => i.key).filter((k) => !before.has(k));
+        } catch (e) {
+          return `Sonar gate could not run after the change: ${String((e as Error).message).slice(0, 200)}`;
+        }
       }
+      audit(c, { step: "final-gate", failed: end.failed, broke, newTests: newTests.length, newSonarIssues: newIssues });
+      if (end.failed.length || broke.length) return `final gate: failing tests ${[...end.failed, ...broke].join(", ")}`;
+      if (newIssues.length) return `final gate: ${newIssues.length} new Sonar issue(s) introduced`;
+      return undefined;
+    };
+    const failed = await gate();
+    if (failed) return finish(c, "escalated", failed);
+
+    // 5. code review: findings decide, not the reviewer's own verdict. Blocker/major findings go back to the coder (tests locked).
+    const maxRounds = models.limits.maxCycles;
+    for (let round = 1; ; round++) {
+      if (overBudget(c)) return finish(c, "escalated", `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`);
+      const rv = runReview(c, "feature", { src: opts.src, vars, maxAttempts: maxRetries });
+      if (!rv.parsed) return finish(c, "escalated", `reviewer produced no valid review after ${maxRetries} attempts`);
+      const must = blocking(rv.findings);
+      audit(c, { step: "review", round, findings: rv.findings.length, blocking: must.length, items: rv.findings.map((f) => `${f.severity}/${f.category}: ${f.message.slice(0, 120)}`) });
+      if (!must.length) break;
+      if (round > maxRounds) return finish(c, "escalated", `review still has ${must.length} blocking finding(s) after ${maxRounds} rework round(s): ${must.map((f) => f.message.slice(0, 80)).join(" | ")}`);
+      const pre = resolve(runDir, `pre-review-fix-${round}`);
+      saveCopy(c.work, pre);
+      const s = step(c, "feature", "review-fix", "coder", { ...vars, findings: formatFindings(must) });
+      if (s.bad.length) { restore(pre, c.work, s.bad, []); return finish(c, "escalated", `review rework changed test files (${s.bad.join(", ")}); rolled back`); }
+      const again = await gate();
+      if (again) return finish(c, "escalated", `after review rework: ${again}`);
     }
-    audit(c, { step: "final-gate", failed: end.failed, broke, newTests: newTests.length, newSonarIssues: newIssues });
-    if (end.failed.length || broke.length) return finish(c, "escalated", `final gate: failing tests ${[...end.failed, ...broke].join(", ")}`);
-    if (newIssues.length) return finish(c, "escalated", `final gate: ${newIssues.length} new Sonar issue(s) introduced`);
     return finish(c, "done");
   } catch (e) {
     if (e instanceof ProviderError) return finish(c, "escalated", e.message);

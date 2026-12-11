@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { emptyUsage, setAgentRunner } from "./agent.ts";
 import type { AgentCall } from "./agent.ts";
@@ -29,6 +29,9 @@ const GOOD_CODE = (o: AgentCall) => appendFileSync(resolve(o.dir, "src/coupon.ts
   `\nconst EXPIRY: Record<string, string> = { SAVE10: "2026-12-31", SAVE25: "2026-06-30", HALF: "2026-03-31" };\n` +
   `export function applyCouponOn(total: number, code: string, date: string): number {\n  const k = code.trim().toUpperCase();\n  return date <= (EXPIRY[k] ?? "") ? applyCoupon(total, code) : total;\n}\n`);
 
+const REVIEW_OK = (o: AgentCall) => w(o, ".factory/review.json", '{"findings":[]}');
+const finding = (severity: string) => ({ severity, category: "quality", file: "src/coupon.ts", message: "duplicated discount logic", fix: "reuse applyCoupon" });
+
 function script(phases: Record<string, (o: AgentCall) => void>) {
   setAgentRunner((o) => { phases[o.phase]?.(o); return out(); });
 }
@@ -36,7 +39,7 @@ after(() => setAgentRunner(undefined));
 const run = () => runFeature({ src: SRC, task: TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
 
 test("feature flow: red then green then final gate completes and counts the new tests", async () => {
-  script({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE });
+  script({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE, review: REVIEW_OK });
   const r = await run();
   assert.equal(r.status, "done", r.reason);
   assert.equal(r.units[0].status, "done");
@@ -71,6 +74,67 @@ test("feature flow: red then green then final gate completes and counts the new 
   assert.equal(a.files, 2);
   assert.match(readFileSync(`${repo}/src/coupon.ts`, "utf8"), /applyCouponOn/);
   assert.match(g("rev-parse", "--abbrev-ref", "HEAD").stdout, /factory\/feature-/);
+});
+
+const readAudit = (runDir: string) => readFileSync(`${runDir}/audit.jsonl`, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+
+test("review: a blocking finding goes back to the coder, the gate reruns, then the review approves", async () => {
+  let reviews = 0;
+  const prompts: string[] = [];
+  script({
+    spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE,
+    review: (o) => w(o, ".factory/review.json", JSON.stringify({ findings: ++reviews === 1 ? [finding("major"), finding("minor")] : [finding("minor")] })),
+    "review-fix": (o) => { prompts.push(o.prompt); appendFileSync(resolve(o.dir, "src/coupon.ts"), "\n// reuse applyCoupon\n"); },
+  });
+  const r = await run();
+  assert.equal(r.status, "done", r.reason);
+  assert.equal(reviews, 2);
+  assert.match(prompts[0], /\[major\/quality\] src\/coupon\.ts: duplicated discount logic Suggested fix: reuse applyCoupon/);
+  assert.doesNotMatch(prompts[0], /\[minor\//); // only blocking findings are sent back
+  const a = readAudit(r.runDir);
+  assert.deepEqual(a.filter((s) => s.step === "review" && s.round).map((s) => s.blocking), [1, 0]); // orchestrator summaries (agent-call lines have no round)
+  assert.equal(a.filter((s) => s.step === "final-gate").length, 2); // gate reran after the rework
+});
+
+test("review: the verdict comes from the findings, so 'approve' with a blocker still blocks, until rounds run out", async () => {
+  let fixes = 0;
+  script({
+    spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE,
+    review: (o) => w(o, ".factory/review.json", JSON.stringify({ verdict: "approve", findings: [finding("blocker")] })),
+    "review-fix": () => { fixes++; },
+  });
+  const r = await run();
+  assert.equal(r.status, "escalated");
+  assert.match(r.reason!, /still has 1 blocking finding\(s\) after 2 rework round/);
+  assert.equal(fixes, 2);
+});
+
+test("review: an invalid review is not an approval", async () => {
+  script({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE, review: (o) => w(o, ".factory/review.json", '{"verdict":"approve"}') });
+  const r = await run();
+  assert.equal(r.status, "escalated");
+  assert.match(r.reason!, /no valid review/);
+});
+
+test("review: a rework that edits tests is rolled back and escalated", async () => {
+  script({
+    spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE,
+    review: (o) => w(o, ".factory/review.json", JSON.stringify({ findings: [finding("major")] })),
+    "review-fix": (o) => appendFileSync(resolve(o.dir, "test/u1.test.ts"), "\n// weakened\n"),
+  });
+  const r = await run();
+  assert.equal(r.status, "escalated");
+  assert.match(r.reason!, /rework changed test files/);
+  assert.doesNotMatch(readFileSync(`${r.workDir}/test/u1.test.ts`, "utf8"), /weakened/);
+});
+
+test("review: parseReview accepts an empty approval and rejects malformed findings", async () => {
+  const { parseReview } = await import("./review.ts");
+  assert.deepEqual(parseReview({ findings: [] }), []);
+  assert.equal(parseReview({}), undefined);
+  assert.equal(parseReview({ findings: [{ severity: "huge", message: "x" }] }), undefined);
+  assert.equal(parseReview({ findings: [{ severity: "major", message: "  " }] }), undefined);
+  assert.equal(parseReview({ findings: [{ severity: "minor", message: "ok" }] })![0].category, "quality");
 });
 
 test("router fallback: model is used only for unclear tasks, never overrides rules, bad answers go to a human", async () => {

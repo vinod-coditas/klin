@@ -1,5 +1,5 @@
 {
-  "_note": "Placeholder: every tier points at a free model until the event-day provider/model is known. Change only this file.",
+  "_note": "Placeholders: free models until the event-day provider/model is known. Change only this file. Keep the reviewer (strong) on a different model than the coder (mid): a same-model reviewer missed a duplication that a different model caught.",
   "tiers": {
     "cheap": "opencode/nemotron-3.5-lightning-free",
     "mid": "opencode/nemotron-3.5-lightning-free",

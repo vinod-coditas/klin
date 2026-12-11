@@ -23,6 +23,8 @@ const EDIT_RULES: Record<string, (p: string) => boolean> = {
   plan: (p) => p.startsWith(".factory/"),
   "unit-test": (p) => p.startsWith("test/"),
   "unit-code": (p) => !p.startsWith("test/"),
+  "review-fix": (p) => !p.startsWith("test/"),
+  review: (p) => p === ".factory/review.json",
   // read-only steps
   classify: () => false,
 };

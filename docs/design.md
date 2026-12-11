@@ -81,6 +81,15 @@ prompt was fixed (one unit for a single function, no "existing behaviour unchang
 One success on a tiny fixture after one failure; the generated code duplicates logic and has a naming slip that only a
 review agent would catch (not built yet).
 
+Code review step (feature flow; reviewer read-only on the diff + spec + standards; verdict derived from findings;
+blocker/major go back to the coder with tests locked, max `maxCycles` rework rounds, gate reruns after each). Orchestrator
+logic verified with scripted agents. Reviewer detection with real models on 3 diffs (the real output, a planted boundary
+bug, a planted hardcoded secret + dead code): Nemotron (same model as the coder) caught both planted defects but returned 0
+findings on the real diff's duplicated logic; DeepSeek (different model) caught both plus flagged the duplication as
+major. Hence the config rule: keep the reviewer (strong tier) on a different model than the coder (mid tier); the
+validator warns otherwise. NOT verified: a real reviewer finding driving a real coder rework end to end (free quota ran
+out), and the review step in the fix flow (not built). One run per case, three diffs: indicative only.
+
 Router: rules alone 4/18 on an untuned held-out set; rules then a cheap model for unclear tasks 16/18 (the 2 misses are
 rule-layer confident errors the model never saw). 18 tasks, one run.
 
