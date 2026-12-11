@@ -74,18 +74,26 @@ Verified against a real model (free OpenCode models, DeepSeek then Nemotron) in 
   by the provider quota (reported as inconclusive, not a failure).
 - SonarQube gate proven with a planted sloppy change (blocked, 4 new issues) and a clean fix (passed).
 
-Verified with scripted agents only (orchestrator logic, no model quality): the feature workflow (spec, plan, per-unit
-tests-first red then green, final regression and Sonar gate), the PR description with change diagram, `patch.diff` and
-`factory apply`, router model fallback, run board data, harness lint, standards loader. A real model has NOT yet run the
-feature workflow; the free quota ran out first.
+Feature workflow with a real model (Nemotron, free tier): first run escalated because the planner split one function
+into overlapping units whose later tests passed immediately (the red gate correctly refused them); after the planner
+prompt was fixed (one unit for a single function, no "existing behaviour unchanged" units) the second run finished
+`done`: 1 unit, 15 new tests failed first then passed, no regressions, Sonar checked with 0 new issues, about 3.5 minutes.
+One success on a tiny fixture after one failure; the generated code duplicates logic and has a naming slip that only a
+review agent would catch (not built yet).
+
+Router: rules alone 4/18 on an untuned held-out set; rules then a cheap model for unclear tasks 16/18 (the 2 misses are
+rule-layer confident errors the model never saw). 18 tasks, one run.
+
+Verified with scripted agents only (orchestrator logic): the PR description with change diagram, `patch.diff` and
+`factory apply`, run board data, harness lint, standards loader, codebase profile injection.
 
 Built but not exercised by a real run: run/monitor board (`factory ui`), adapters for OpenCode and Claude Code commands
 (file format not confirmed by running them inside those tools), token budget enforcement.
 
 ## Honest limits
 - Fixtures are small and single-file; one model both proposes and confirms a hypothesis. Results are single runs, not rates.
-- Router: rules alone scored 4/18 on an untuned held-out set (30/33 on the set they were tuned on). The model fallback
-  is the answer; its held-out score is not yet measured (`npm run eval:router -- evals/router/heldout.json --llm`).
+- Router: rules alone scored 4/18 on an untuned held-out set (30/33 on the set they were tuned on); with the model
+  fallback 16/18 (`npm run eval:router -- evals/router/heldout.json --llm`). Small set, single run, free model.
 - Egress: agent containers have no direct route out. They sit on a Docker `--internal` network and reach only hosts in
   `egress.json` through an allowlist proxy (HTTPS CONNECT on 443, every decision logged: `docker logs factory-egress`);
   test runs get no network at all. Verified live (allowed host tunnels, other host 403, direct IP unreachable) and with
@@ -98,7 +106,8 @@ Built but not exercised by a real run: run/monitor board (`factory ui`), adapter
 
 ## Open items
 - Coditas standards and build process (to be provided).
-- Event-day model/provider; demo stack and brownfield repo. Then: run the feature fixture and the router `--llm` eval.
+- Event-day model/provider; demo stack and brownfield repo. Then: rerun the feature fixture, the fix eval and the router eval with the real model.
+- Code review agent (quality, security, task match) and per-agent rubric evals; the feature run above shows why.
 - Add the event-day provider host to `egress.json`; git worktree per task; harder fixtures (multi-file, flaky, misleading symptoms).
 - Codebase scout / design-pattern detection; per-agent rubric evals; chore and new-project workflows.
 - Verify SonarQube Community Build license and language coverage for the demo stack; Floorplan unattended mode.

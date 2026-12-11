@@ -6,6 +6,9 @@ Read `.factory/spec.md` and the relevant code. Write `.factory/plan.json`: a JSO
 Rules:
 - Every acceptance criterion in the spec must be covered by exactly one unit.
 - A unit is a coherent, independently testable slice (for example data plus the function using it), not a single line. Prefer fewer units.
+- Use ONE unit when the feature is a single function or a small change. Split only when the later unit adds behaviour the earlier units do not already implement.
+- Each unit's tests are written before its code and must FAIL until that unit's code exists. So a unit must not be fully implemented by an earlier unit, and edge cases of the same function belong in the same unit as the function.
+- Never add a unit that only checks existing behaviour still works (for example "existing functions unchanged"). A final regression run over all tests already does that.
 - `id` is `u1`, `u2`, ...; `testFile` is `test/<id>.test.ts`.
 - Edit nothing except files under `.factory/`.
 
