@@ -185,6 +185,28 @@ test("reporter: an unreachable server never throws and the pipeline is retried",
   assert.ok(readFileSync(resolve(root, "reporter.jsonl"), "utf8").includes('"error"'));
 });
 
+test("reporter: options passed as undefined keep their defaults (the CLI does this), so the minute heartbeat and the done grace still work", async () => {
+  const fs = await fakeServer();
+  try {
+    const clock = { t: Date.now() };
+    const rep = new Reporter({ url: fs.url, token: "t", root: tmp(), since: Date.now(), intervalMs: undefined, graceMs: undefined, idleExitMs: undefined, now: () => clock.t });
+    assert.equal(rep.o.intervalMs, 60_000); assert.equal(rep.o.graceMs, 90_000); assert.equal(rep.o.tickMs, 2_000);
+    await rep.tick();
+    const n = fs.hits.length;
+    clock.t += 61_000;
+    await rep.tick();
+    assert.equal(fs.hits.length, n + 1); // a heartbeat a minute later, with nothing changed
+  } finally { fs.server.close(); }
+});
+
+test("reporter: stop() is safe when its stop hook calls stop() again (Ctrl+C used to overflow the stack)", () => {
+  const rep = new Reporter({ url: "http://127.0.0.1:1", token: "t", root: tmp(), since: Date.now() });
+  let calls = 0;
+  rep.onStop = () => { calls++; rep.stop(); };
+  rep.stop();
+  assert.equal(calls, 1);
+});
+
 test("reporter: no run yet still reports (the tile must not go quiet), and endpoint urls are normalised", async () => {
   const fs = await fakeServer();
   try {
