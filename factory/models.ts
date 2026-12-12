@@ -1,13 +1,36 @@
 import { readFileSync } from "node:fs";
 
+// A model host that is not built into OpenCode: any OpenAI-compatible endpoint. The key is NEVER stored here, only the NAME of the environment
+// variable that holds it; it travels into the container by name and OpenCode reads it with {env:NAME}.
+export interface Provider { name?: string; baseURL: string; apiKeyEnv: string; models: Record<string, { name?: string; context?: number; output?: number }> }
 export interface Models {
+  providers?: Record<string, Provider>;
   tiers: Record<string, string>;
   agents: Record<string, string>;
-  limits: { maxRetries: number; maxCycles: number; stepsPerAgent: number; maxTokensPerRun: number };
+  limits: { maxRetries: number; maxCycles: number; stepsPerAgent: number; maxTokensPerRun: number; agentTimeoutSec?: number };
 }
 
 // Strip a UTF-8 BOM: Windows editors and PowerShell add one and JSON.parse rejects it.
-export const loadModels = (path = "models.json"): Models => JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, ""));
+let active: Models | undefined; // the models file the current run loaded: agent containers get its providers and timeout
+export const loadModels = (path = "models.json"): Models => (active = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, "")));
+export const activeProviders = (): Record<string, Provider> => active?.providers ?? {};
+export const activeTimeoutMs = (): number => (active?.limits.agentTimeoutSec ?? 1200) * 1000; // slow shared GPUs: ~12 tokens/s needs minutes per step
+export const providerKeyNames = (): string[] => Object.values(activeProviders()).map((p) => p.apiKeyEnv);
+
+// Inline OpenCode config (OPENCODE_CONFIG_CONTENT) declaring the custom providers. Holds no secret: apiKey is the literal text {env:NAME}.
+export function opencodeConfig(providers: Record<string, Provider> = activeProviders()): string | undefined {
+  const names = Object.keys(providers);
+  if (!names.length) return undefined;
+  const provider: Record<string, unknown> = {};
+  for (const [id, p] of Object.entries(providers)) {
+    provider[id] = {
+      npm: "@ai-sdk/openai-compatible", name: p.name ?? id,
+      options: { baseURL: p.baseURL, apiKey: `{env:${p.apiKeyEnv}}` },
+      models: Object.fromEntries(Object.entries(p.models).map(([m, v]) => [m, { name: v.name ?? m, tool_call: true, limit: { context: v.context ?? 131072, output: v.output ?? 8192 } }])),
+    };
+  }
+  return JSON.stringify({ $schema: "https://opencode.ai/config.json", provider });
+}
 
 export function modelFor(m: Models, agent: string): string {
   const tier = m.agents[agent];
@@ -23,6 +46,17 @@ export function validate(m: Models): { errors: string[]; warnings: string[] } {
   const warnings: string[] = [];
   for (const [t, model] of Object.entries(m.tiers)) {
     if (!/^[^/\s]+\/\S+$/.test(model)) errors.push(`tier ${t}: "${model}" is not provider/model`);
+  }
+  for (const [id, p] of Object.entries(m.providers ?? {})) {
+    if (!/^[a-z][\w-]*$/.test(id)) errors.push(`provider "${id}": use a plain lowercase id`);
+    if (!/^https:\/\/[^\s@]+$/.test(p.baseURL ?? "")) errors.push(`provider ${id}: baseURL must be https:// with no credentials in it`);
+    if (!/^[A-Z][A-Z0-9_]*$/.test(p.apiKeyEnv ?? "")) errors.push(`provider ${id}: apiKeyEnv must be the NAME of an environment variable (like FACTORY_LLM_API_KEY), never the key`);
+    if (!p.models || !Object.keys(p.models).length) errors.push(`provider ${id}: list at least one model`);
+  }
+  for (const [t, model] of Object.entries(m.tiers)) {
+    const [prov, ...rest] = model.split("/");
+    const p = m.providers?.[prov];
+    if (p && !(rest.join("/") in p.models)) errors.push(`tier ${t}: ${model} is not listed under provider ${prov}`);
   }
   for (const [a, tier] of Object.entries(m.agents)) {
     if (!(tier in m.tiers)) errors.push(`agent ${a}: undefined tier ${tier}`);

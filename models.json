@@ -1,9 +1,23 @@
 {
-  "_note": "Placeholders: free models until the event-day provider/model is known. Change only this file. Keep the reviewer (strong) on a different model than the coder (mid): a same-model reviewer missed a duplication that a different model caught.",
+  "_note": "Event-day provider: the buildathon open-weight model (OpenAI-compatible). The key is read from the environment variable named in providers.*.apiKeyEnv, never stored here. All tiers use the one model; the reviewer shares it with the coder, so independent review is weaker (doctor warns). Change only this file.",
+  "providers": {
+    "therix": {
+      "name": "Buildathon LLM",
+      "baseURL": "https://tokens.therixai.com/v1",
+      "apiKeyEnv": "FACTORY_LLM_API_KEY",
+      "models": {
+        "qwen3-coder-next": {
+          "name": "Qwen3 Coder Next",
+          "context": 131072,
+          "output": 8192
+        }
+      }
+    }
+  },
   "tiers": {
-    "cheap": "opencode/nemotron-3.5-lightning-free",
-    "mid": "opencode/nemotron-3.5-lightning-free",
-    "strong": "opencode/nemotron-3.5-lightning-free"
+    "cheap": "therix/qwen3-coder-next",
+    "mid": "therix/qwen3-coder-next",
+    "strong": "therix/qwen3-coder-next"
   },
   "agents": {
     "requirements": "mid",
@@ -23,6 +37,7 @@
     "maxRetries": 3,
     "maxCycles": 2,
     "stepsPerAgent": 40,
-    "maxTokensPerRun": 400000
+    "maxTokensPerRun": 400000,
+    "agentTimeoutSec": 1200
   }
 }

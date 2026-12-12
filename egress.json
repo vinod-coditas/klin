@@ -1,4 +1,6 @@
 {
-  "_note": "Hosts agent containers may reach over HTTPS (port 443). Add the event-day model provider here. A leading dot also matches subdomains.",
-  "allow": ["opencode.ai", ".opencode.ai"]
+  "_note": "Hosts agent containers may reach over HTTPS (port 443): the model provider only. A leading dot also matches subdomains.",
+  "allow": [
+    "tokens.therixai.com"
+  ]
 }

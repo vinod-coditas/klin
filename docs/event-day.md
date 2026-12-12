@@ -5,11 +5,10 @@ Do these in order. Each step says what "good" looks like.
 1. **Start the services** (Docker Desktop first).
    `docker compose -f sandbox/compose.yaml -p factory up -d` and wait until `http://127.0.0.1:9000/api/system/status` says `UP`
    (about 20 s on a warm start, a few minutes cold). Sonar is optional: if it is down the gate is skipped and every result says `sonar: skipped`.
-2. **Set the provider key** in the shell that runs the factory: `$env:OPENROUTER_API_KEY = "..."` (or `OPENAI_API_KEY`).
-   It is passed into containers by name; never put it in a file. Another variable name: add it to `PASSTHROUGH_ENV` in `factory/sandbox.ts`.
-3. **Set the models** in `models.json` (the only place model names live). Three tiers: `cheap`, `mid`, `strong`.
-   Keep the reviewer (`strong`) on a different model than the coder (`mid`): a same-model reviewer missed a duplication a different model caught.
-4. **Allow the provider host** in `egress.json` (`"allow": ["api.provider.com"]`). Agents can reach nothing else. The proxy restarts itself when the file changes.
+2. **Set your team token** in the shell that runs the factory (PowerShell): `$env:FACTORY_LLM_API_KEY = "llm_..."`. The model is the buildathon open-weight `qwen3-coder-next` at `https://tokens.therixai.com/v1` (OpenAI-compatible, 131k context). The token is passed into containers by name; never put it in a file or commit it. If it leaks, ask an organizer for a new one.
+3. **Models** are in `models.json` (the only place model names live): the `providers` block describes the endpoint (the key is only the NAME of the variable), the three tiers all point at `therix/qwen3-coder-next`. One model means the reviewer shares it with the coder (doctor warns; independent review is weaker).
+4. **Provider host** is already in `egress.json` (`tokens.therixai.com`); agents can reach nothing else. The proxy restarts itself when the file changes.
+   The two shared GPUs give about 12-15 tokens/s: the factory runs one agent at a time, waits and retries on 502/503/429, and gives each step up to 20 minutes (`limits.agentTimeoutSec`). Do not run several factory runs in parallel.
 5. **Check everything**: `npm run doctor -- --models`. Every line `ok`. If a model line says the proxy refused a host, add that host to `egress.json` and rerun.
 6. **Standards**: replace `standards/engineering.md` with the MockCompany rules (`- **ID**: rule`, one per line; `applies:` frontmatter scopes them). `npm run lint-harness` must say `harness ok`.
 6b. **Brownfield repo**: once per repo, `node --experimental-strip-types factory/cli.ts practices <repoDir>` (it asks about doubtful conventions; `--auto` adopts only the clear ones). `... kb <repoDir>` prints the code map the agents will see.

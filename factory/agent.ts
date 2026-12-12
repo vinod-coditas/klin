@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dockerRun } from "./sandbox.ts";
+import { activeTimeoutMs, opencodeConfig } from "./models.ts";
 import type { RunResult } from "./sandbox.ts";
 
 import { standardsFor } from "./standards.ts";
@@ -56,14 +57,25 @@ export type AgentOut = RunResult & { usage: Usage; text: string; providerError?:
 let override: ((o: AgentCall) => AgentOut) | undefined;
 export const setAgentRunner = (f: typeof override): void => { override = f; };
 
+// A busy or restarting GPU (502/503/429, dropped connection) is worth a short wait; a wrong key or URL (401/403/404) is not.
+export const isTransient = (text: string): boolean => !/\b(401|403|404)\b/.test(text) && /\b(429|50[0-4])\b|overload|unavailable|temporar|rate.?limit|ECONN|socket|timed? ?out|fetch failed/i.test(text);
+const sleep = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
 export function runAgent(o: AgentCall): AgentOut {
   if (override) return override(o);
-  const r = dockerRun({
-    dir: o.dir,
-    env: { FACTORY_PHASE: o.phase },
-    network: "proxy", // the model API is the only thing an agent may reach, via the allowlist proxy
-    timeoutMs: o.timeoutMs ?? 600_000,
-    args: ["run", "--standalone", "--auto", "--format", "json", "--model", o.model, o.prompt],
-  });
-  return { ...r, ...parseRun(r.stdout) };
+  const cfg = opencodeConfig();
+  const wait = Number(process.env.FACTORY_LLM_RETRY_WAIT_MS ?? 15_000);
+  for (let attempt = 1; ; attempt++) {
+    const r = dockerRun({
+      dir: o.dir,
+      env: { FACTORY_PHASE: o.phase, ...(cfg ? { OPENCODE_CONFIG_CONTENT: cfg } : {}) }, // custom provider; the key itself goes in by name (see sandbox.ts)
+      network: "proxy", // the model API is the only thing an agent may reach, via the allowlist proxy
+      timeoutMs: o.timeoutMs ?? activeTimeoutMs(),
+      args: ["run", "--standalone", "--auto", "--format", "json", "--model", o.model, o.prompt],
+    });
+    const out = { ...r, ...parseRun(r.stdout) };
+    const err = out.providerError ?? (r.code ? r.stderr : "");
+    if (attempt >= 3 || !err || !isTransient(err)) return out;
+    sleep(wait); // the other GPU picks the retry up
+  }
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { route, approvals } from "./router.ts";
@@ -732,4 +732,32 @@ test("project checks: detected from package.json, overridable and switch-off-abl
   assert.deepEqual(g.failed.map((x) => x.name), ["lint", "typecheck"]); // passed before / not there before
   assert.deepEqual(g.preexisting.map((x) => x.name), ["build"]); // already broken: reported, not blamed
   assert.equal(checkGate([r("build", false)], [r("build", false)], true).failed.length, 1); // a new project has no excuse
+});
+
+test("custom model provider: config carries the key NAME only, validation catches mistakes, transient errors are told from wrong-key errors", async () => {
+  const { loadModels, validate, opencodeConfig, providerKeyNames } = await import("./models.ts");
+  const { isTransient } = await import("./agent.ts");
+  process.env.FACTORY_LLM_API_KEY = "llm_super_secret_value_123";
+  try {
+    const m = loadModels(); // the shipped models.json
+    assert.deepEqual(validate(m).errors, []);
+    assert.equal(m.tiers.mid, "therix/qwen3-coder-next");
+    assert.deepEqual(providerKeyNames(), ["FACTORY_LLM_API_KEY"]);
+    const cfg = opencodeConfig()!;
+    const j = JSON.parse(cfg);
+    assert.equal(j.provider.therix.options.baseURL, "https://tokens.therixai.com/v1");
+    assert.equal(j.provider.therix.options.apiKey, "{env:FACTORY_LLM_API_KEY}");
+    assert.equal(j.provider.therix.models["qwen3-coder-next"].limit.context, 131072);
+    assert.doesNotMatch(cfg, /llm_super_secret_value_123/); // the secret is never in anything the factory builds
+    assert.doesNotMatch(readFileSync("models.json", "utf8"), /llm_[A-Za-z0-9]{8,}/);
+    assert.match(readFileSync("egress.json", "utf8"), /tokens\.therixai\.com/);
+    const bad = { ...m, providers: { therix: { baseURL: "http://insecure.example", apiKeyEnv: "llm_abc123secretvalue", models: {} } } };
+    const errs = validate(bad).errors.join("\n");
+    assert.match(errs, /baseURL must be https/); assert.match(errs, /NAME of an environment variable/); assert.match(errs, /at least one model/);
+    const missing = { ...m, tiers: { ...m.tiers, mid: "therix/not-listed" } };
+    assert.match(validate(missing).errors.join("\n"), /not listed under provider therix/);
+    assert.equal(opencodeConfig({}), undefined); // no custom provider: nothing is injected
+  } finally { delete process.env.FACTORY_LLM_API_KEY; }
+  for (const t of ["HTTP 502 Bad Gateway", "503 Service Unavailable", "error: 429 rate limit", "fetch failed", "ECONNRESET", "upstream timed out"]) assert.equal(isTransient(t), true, t);
+  for (const t of ["401 Unauthorized", "403 forbidden", "404 not found 503", "invalid api key", ""]) assert.equal(isTransient(t), false, t);
 });

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
+import { providerKeyNames } from "./models.ts";
 
 export const IMAGE = "factory-agent:dev";
 // Host env vars passed by NAME only, so values never appear on a command line. Add the event-day provider key here.
@@ -60,7 +61,7 @@ export function dockerRun(opts: {
     ? { HTTPS_PROXY: PROXY_URL, HTTP_PROXY: PROXY_URL, https_proxy: PROXY_URL, http_proxy: PROXY_URL, NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1" }
     : {};
   const env = [
-    ...PASSTHROUGH_ENV.filter((n) => process.env[n]).flatMap((n) => ["-e", n]),
+    ...[...PASSTHROUGH_ENV, ...providerKeyNames()].filter((n) => process.env[n]).flatMap((n) => ["-e", n]), // names only: the value never touches a command line
     ...Object.entries({ ...opts.env, ...proxyEnv }).flatMap(([k, v]) => ["-e", `${k}=${v}`]), // non-secret values only
   ];
   const args = [
