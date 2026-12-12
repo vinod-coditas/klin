@@ -6,7 +6,6 @@ import { providerKeyNames } from "./models.ts";
 
 export const IMAGE = "factory-agent:dev";
 // Host env vars passed by NAME only, so values never appear on a command line. Add the event-day provider key here.
-const PASSTHROUGH_ENV = ["OPENROUTER_API_KEY", "OPENAI_API_KEY"];
 
 export interface RunResult { code: number; stdout: string; stderr: string; timedOut?: boolean }
 
@@ -103,7 +102,7 @@ export function dockerRun(opts: {
   // Shared package cache (a Docker volume that outlives runs). Read-only except for install, so a test run or an agent cannot alter what later installs reuse.
   const cacheEnv: Record<string, string> = opts.cache ? { COREPACK_HOME: "/cache/corepack", npm_config_cache: "/cache/npm", npm_config_store_dir: "/cache/pnpm-store", XDG_CACHE_HOME: "/cache/xdg", YARN_CACHE_FOLDER: "/cache/yarn", npm_config_prefer_offline: "true" } : { COREPACK_HOME: "/cache/corepack" };
   const env = [
-    ...[...PASSTHROUGH_ENV, ...providerKeyNames(), ...(opts.secretEnv ?? [])].filter((n) => process.env[n]).flatMap((n) => ["-e", n]), // names only: the value never touches a command line
+    ...[...providerKeyNames(), ...(opts.secretEnv ?? [])].filter((n) => process.env[n]).flatMap((n) => ["-e", n]), // names only: the value never touches a command line
     ...Object.entries({ ...cacheEnv, ...opts.env, ...proxyEnv }).flatMap(([k, v]) => ["-e", `${k}=${v}`]), // non-secret values only
   ];
   const label = opts.label ?? (opts.entrypoint ? `${opts.entrypoint} command` : "agent step");

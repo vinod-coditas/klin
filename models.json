@@ -1,23 +1,38 @@
 {
-  "_note": "Event-day provider: the buildathon open-weight model (OpenAI-compatible). The key is read from the environment variable named in providers.*.apiKeyEnv, never stored here. All tiers use the one model; the reviewer shares it with the coder, so independent review is weaker (doctor warns). Change only this file.",
+  "_note": "Provider: OpenRouter (OpenAI-compatible). Only the models the team may use are listed. The key is read from the environment variable named in providers.*.apiKeyEnv (OPENROUTER_API_KEY), never stored here. The strong tier (spec, planner, reviewer, judge) is a different model family from the coder tier, so the reviewer is independent of the coder. Change only this file.",
   "providers": {
-    "therix": {
-      "name": "Buildathon LLM",
-      "baseURL": "https://tokens.therixai.com/v1",
-      "apiKeyEnv": "FACTORY_LLM_API_KEY",
+    "openrouter": {
+      "name": "OpenRouter",
+      "baseURL": "https://openrouter.ai/api/v1",
+      "apiKeyEnv": "OPENROUTER_API_KEY",
       "models": {
-        "qwen3-coder-next": {
-          "name": "Qwen3 Coder Next",
-          "context": 131072,
-          "output": 8192
+        "deepseek/deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "context": 262144,
+          "output": 16384
+        },
+        "z-ai/glm-5.3-flash": {
+          "name": "GLM 5.3 Flash",
+          "context": 262144,
+          "output": 16384
+        },
+        "qwen/qwen4-35b-a3b": {
+          "name": "Qwen4 35B A3B",
+          "context": 262144,
+          "output": 16384
+        },
+        "meta/muse-ember": {
+          "name": "Meta Muse Ember",
+          "context": 262144,
+          "output": 16384
         }
       }
     }
   },
   "tiers": {
-    "cheap": "therix/qwen3-coder-next",
-    "mid": "therix/qwen3-coder-next",
-    "strong": "therix/qwen3-coder-next"
+    "cheap": "openrouter/qwen/qwen4-35b-a3b",
+    "mid": "openrouter/deepseek/deepseek-v4.1-flash",
+    "strong": "openrouter/z-ai/glm-5.3-flash"
   },
   "agents": {
     "requirements": "mid",

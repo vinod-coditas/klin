@@ -737,36 +737,44 @@ test("project checks: detected from package.json, overridable and switch-off-abl
 test("custom model provider: config carries the key NAME only, validation catches mistakes, transient errors are told from wrong-key errors", async () => {
   const { loadModels, validate, opencodeConfig, providerKeyNames } = await import("./models.ts");
   const { isTransient } = await import("./agent.ts");
-  process.env.FACTORY_LLM_API_KEY = "llm_super_secret_value_123";
+  process.env.OPENROUTER_API_KEY = "sk-or-v1-super_secret_value_123";
   try {
     const m = loadModels(); // the shipped models.json
     assert.deepEqual(validate(m).errors, []);
-    assert.equal(m.tiers.mid, "therix/qwen3-coder-next");
-    assert.deepEqual(providerKeyNames(), ["FACTORY_LLM_API_KEY"]);
+    assert.equal(m.tiers.mid, "openrouter/deepseek/deepseek-v4.1-flash"); // OpenRouter ids contain a slash: provider is everything before the FIRST slash
+    for (const t of Object.values(m.tiers)) assert.match(t, /^openrouter\//);
+    const allowed = ["deepseek/deepseek-v4.1-flash", "z-ai/glm-5.3-flash", "qwen/qwen4-35b-a3b", "meta/muse-ember"]; // the models the team may use
+    assert.deepEqual(Object.keys(m.providers!.openrouter.models).sort(), [...allowed].sort());
+    for (const t of Object.values(m.tiers)) assert.ok(allowed.includes(t.replace("openrouter/", "")), t);
+    assert.notEqual(m.tiers[m.agents.reviewer], m.tiers[m.agents.coder]); // the reviewer is a different model from the coder
+    assert.deepEqual(providerKeyNames(), ["OPENROUTER_API_KEY"]);
     const cfg = opencodeConfig()!;
     const j = JSON.parse(cfg);
-    assert.equal(j.provider.therix.options.baseURL, "https://tokens.therixai.com/v1");
-    assert.equal(j.provider.therix.options.apiKey, "{env:FACTORY_LLM_API_KEY}");
-    assert.equal(j.provider.therix.models["qwen3-coder-next"].limit.context, 131072);
-    assert.doesNotMatch(cfg, /llm_super_secret_value_123/); // the secret is never in anything the factory builds
-    assert.doesNotMatch(readFileSync("models.json", "utf8"), /llm_[A-Za-z0-9]{8,}/);
-    assert.match(readFileSync("egress.json", "utf8"), /tokens\.therixai\.com/);
-    const bad = { ...m, providers: { therix: { baseURL: "http://insecure.example", apiKeyEnv: "llm_abc123secretvalue", models: {} } } };
+    assert.equal(j.provider.openrouter.options.baseURL, "https://openrouter.ai/api/v1");
+    assert.equal(j.provider.openrouter.options.apiKey, "{env:OPENROUTER_API_KEY}");
+    assert.equal(j.provider.openrouter.models["deepseek/deepseek-v4.1-flash"].limit.context, 262144);
+    assert.deepEqual(Object.keys(j.provider), ["openrouter"]); // one provider, no other
+    assert.equal(j.small_model, "openrouter/qwen/qwen4-35b-a3b"); // side jobs (session titles) use our cheap tier, not OpenCode's own pick
+    assert.doesNotMatch(cfg, /sk-or-v1-super_secret_value_123/); // the secret is never in anything the factory builds
+    assert.doesNotMatch(readFileSync("models.json", "utf8"), /(llm_|sk-or-)[A-Za-z0-9]{8,}/);
+    assert.match(readFileSync("egress.json", "utf8"), /"openrouter\.ai"/);
+    for (const f of ["models.json", "egress.json"]) assert.doesNotMatch(readFileSync(f, "utf8"), /therix/i, f); // the old provider is gone everywhere it was configured
+    const bad = { ...m, providers: { openrouter: { baseURL: "http://insecure.example", apiKeyEnv: "sk-or-abc123secretvalue", models: {} } } };
     const errs = validate(bad).errors.join("\n");
     assert.match(errs, /baseURL must be https/); assert.match(errs, /NAME of an environment variable/); assert.match(errs, /at least one model/);
-    const missing = { ...m, tiers: { ...m.tiers, mid: "therix/not-listed" } };
-    assert.match(validate(missing).errors.join("\n"), /not listed under provider therix/);
+    const missing = { ...m, tiers: { ...m.tiers, mid: "openrouter/not-listed" } };
+    assert.match(validate(missing).errors.join("\n"), /not listed under provider openrouter/);
     assert.equal(opencodeConfig({}), undefined); // no custom provider: nothing is injected
-  } finally { delete process.env.FACTORY_LLM_API_KEY; }
+  } finally { delete process.env.OPENROUTER_API_KEY; }
   for (const t of ["HTTP 502 Bad Gateway", "503 Service Unavailable", "error: 429 rate limit", "fetch failed", "ECONNRESET", "upstream timed out"]) assert.equal(isTransient(t), true, t);
-  for (const t of ["401 Unauthorized", "403 forbidden", "404 not found 503", "invalid api key", ""]) assert.equal(isTransient(t), false, t);
+  for (const t of ["401 Unauthorized", "403 forbidden", "404 not found 503", "invalid api key", "402 Payment Required: insufficient credits", ""]) assert.equal(isTransient(t), false, t); // a 402 (out of credits) is not worth retrying
 });
 
 test("egress proxy: a client that resets the connection after a denied CONNECT does not crash it", async () => {
   const { startProxy } = await import("./egress.ts");
   const net = await import("node:net");
   const logs: Record<string, unknown>[] = [];
-  const srv = startProxy(0, ["tokens.therixai.com"], (e) => logs.push(e));
+  const srv = startProxy(0, ["openrouter.ai"], (e) => logs.push(e));
   await new Promise((r) => srv.once("listening", r));
   const port = (srv.address() as import("node:net").AddressInfo).port;
   const crashed: Error[] = [];
@@ -840,16 +848,16 @@ test("app detection: package manager, install, start script and port come from t
 
 test("model key preflight: a missing or blank key is reported with shell-specific instructions before any work starts", async () => {
   const { missingKeys, missingKeysMessage } = await import("./models.ts");
-  const was = process.env.FACTORY_LLM_API_KEY;
+  const was = process.env.OPENROUTER_API_KEY;
   try {
-    delete process.env.FACTORY_LLM_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
     const m = missingKeys();
-    assert.deepEqual(m.map((k) => k.env), ["FACTORY_LLM_API_KEY"]);
+    assert.deepEqual(m.map((k) => k.env), ["OPENROUTER_API_KEY"]);
     const msg = missingKeysMessage(m);
-    assert.match(msg, /PowerShell:\s+\$env:FACTORY_LLM_API_KEY/); assert.match(msg, /cmd\.exe:\s+set FACTORY_LLM_API_KEY=/); assert.match(msg, /SAME window/);
-    process.env.FACTORY_LLM_API_KEY = "   "; assert.equal(missingKeys().length, 1); // blank counts as missing
-    process.env.FACTORY_LLM_API_KEY = "llm_x"; assert.deepEqual(missingKeys(), []);
-  } finally { if (was === undefined) delete process.env.FACTORY_LLM_API_KEY; else process.env.FACTORY_LLM_API_KEY = was; }
+    assert.match(msg, /PowerShell:\s+\$env:OPENROUTER_API_KEY/); assert.match(msg, /cmd\.exe:\s+set OPENROUTER_API_KEY=/); assert.match(msg, /SAME window/);
+    process.env.OPENROUTER_API_KEY = "   "; assert.equal(missingKeys().length, 1); // blank counts as missing
+    process.env.OPENROUTER_API_KEY = "sk-or-x"; assert.deepEqual(missingKeys(), []);
+  } finally { if (was === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = was; }
 });
 
 test("private registry: the token is referred to by name, only for hosts the project's .npmrc declares; extra egress hosts come from the environment", async () => {

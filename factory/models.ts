@@ -31,7 +31,7 @@ export function missingKeys(): { provider: string; env: string; baseURL: string 
 }
 export function missingKeysMessage(m: { provider: string; env: string; baseURL: string }[]): string {
   return m.map((k) => `The model key is not set: ${k.env} (provider ${k.provider}, ${k.baseURL}).`).join("\n") +
-    `\n  PowerShell:  $env:${m[0].env} = "llm_..."\n  cmd.exe:     set ${m[0].env}=llm_...   (no quotes)\n` +
+    `\n  PowerShell:  $env:${m[0].env} = "sk-or-..."\n  cmd.exe:     set ${m[0].env}=sk-or-...   (no quotes)\n` +
     "Set it in the SAME window you run factory from: a variable set in another window, or in PowerShell while you are in cmd, does not carry over.";
 }
 
@@ -47,7 +47,10 @@ export function opencodeConfig(providers: Record<string, Provider> = activeProvi
       models: Object.fromEntries(Object.entries(p.models).map(([m, v]) => [m, { name: v.name ?? m, tool_call: true, limit: { context: v.context ?? 131072, output: v.output ?? 8192 } }])),
     };
   }
-  return JSON.stringify({ $schema: "https://opencode.ai/config.json", provider });
+  // OpenCode picks a built-in "small model" for side jobs such as naming a session, and for an OpenRouter provider that default is a model of its own choosing, not one of ours.
+  // Pin it to the cheap tier so every call a run makes goes to a model listed in models.json.
+  const small = active?.tiers.cheap;
+  return JSON.stringify({ $schema: "https://opencode.ai/config.json", provider, ...(small && small.split("/")[0] in providers ? { small_model: small } : {}) });
 }
 
 export function modelFor(m: Models, agent: string): string {
@@ -68,7 +71,7 @@ export function validate(m: Models): { errors: string[]; warnings: string[] } {
   for (const [id, p] of Object.entries(m.providers ?? {})) {
     if (!/^[a-z][\w-]*$/.test(id)) errors.push(`provider "${id}": use a plain lowercase id`);
     if (!/^https:\/\/[^\s@]+$/.test(p.baseURL ?? "")) errors.push(`provider ${id}: baseURL must be https:// with no credentials in it`);
-    if (!/^[A-Z][A-Z0-9_]*$/.test(p.apiKeyEnv ?? "")) errors.push(`provider ${id}: apiKeyEnv must be the NAME of an environment variable (like FACTORY_LLM_API_KEY), never the key`);
+    if (!/^[A-Z][A-Z0-9_]*$/.test(p.apiKeyEnv ?? "")) errors.push(`provider ${id}: apiKeyEnv must be the NAME of an environment variable (like OPENROUTER_API_KEY), never the key`);
     if (!p.models || !Object.keys(p.models).length) errors.push(`provider ${id}: list at least one model`);
   }
   for (const [t, model] of Object.entries(m.tiers)) {
