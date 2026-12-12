@@ -11,7 +11,7 @@ const abs = (p) => (p && !p.startsWith("--") ? resolve(process.cwd(), p) : p);
 
 // Which positional arguments are paths. Free text (ask question, backlog title, eval fixture name, ui port) is left alone.
 const PATH_ARGS = { fix: [0], feature: [0], chore: [0], "new-project": [0], ask: [0], practices: [0], kb: [0], profile: [0], baseline: [0],
-  "sonar-check": [0], pr: [0], resume: [0], amend: [0], apply: [0, 1], "eval-router": [0] };
+  "sonar-check": [0], pr: [0], resume: [0], amend: [0], push: [0], apply: [0, 1], "eval-router": [0] };
 const args = rest.map((a, i) => ((PATH_ARGS[cmd] ?? []).includes(i) ? abs(a) : a.startsWith("--src=") ? `--src=${abs(a.slice(6))}` : a));
 
 const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", resolve(root, "factory/cli.ts"), ...(cmd ? [cmd] : []), ...args],

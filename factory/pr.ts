@@ -4,7 +4,7 @@ import { snapshotFiles } from "./files.ts";
 import { writePatch } from "./apply.ts";
 
 // PR description built from the run's own records (no model): what was asked, what changed, what proved it, what it cost.
-export interface Meta { kind: string; src: string; task: { title: string; body?: string } }
+export interface Meta { kind: string; src: string; task: { title: string; body?: string }; git?: { commit?: boolean; push?: boolean; branch?: string } }
 export const writeMeta = (runDir: string, m: Meta): void => writeFileSync(resolve(runDir, "run.json"), JSON.stringify(m, null, 2));
 
 const readJson = <T>(p: string): T | undefined => { try { return JSON.parse(readFileSync(p, "utf8").replace(/^﻿/, "")) as T; } catch { return undefined; } };

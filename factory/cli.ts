@@ -1,4 +1,10 @@
 const [cmd, arg] = process.argv.slice(2);
+// --commit: the factory commits each finished unit (and the fix) in the run's repo, as itself. --push: also push to origin (asks first; --auto skips the question). --branch=<name>: target branch, default the repo's current one.
+const gitFlags = (): { commit?: boolean; push?: boolean; branch?: string } | undefined => {
+  const push = process.argv.includes("--push"), commit = push || process.argv.includes("--commit");
+  const branch = process.argv.find((a) => a.startsWith("--branch="))?.slice(9);
+  return commit ? { commit, push, branch } : undefined;
+};
 if (cmd === "doctor") process.exit((await import("./doctor.ts")).runDoctor(process.argv.includes("--models")));
 if (cmd === "baseline" && arg) {
   const { baseline } = await import("./tests.ts");
@@ -8,10 +14,24 @@ if (cmd === "baseline" && arg) {
 if (cmd === "fix" && arg) {
   const { runFix } = await import("./fixflow.ts");
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
-  const r = await runFix({ src: arg, task, auto: process.argv.includes("--auto") });
+  const r = await runFix({ src: arg, task, auto: process.argv.includes("--auto"), git: gitFlags() });
   console.log(JSON.stringify({ ...r, hypotheses: r.hypotheses.map((h) => `${h.id} ${h.status}: ${h.cause}`) }, null, 2));
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "fixed" ? 0 : 1);
+}
+if (cmd === "clone" && arg) { // clone (or fast-forward) a private repo into git-repos/<name>; credentials come from your git setup, never from the URL
+  const { cloneRepo, GitError } = await import("./gitops.ts");
+  try {
+    const r = cloneRepo(arg, process.argv.find((a) => a.startsWith("--into="))?.slice(7));
+    console.log(`${r.action} ${r.dir}\nnext: put a task.json in it, then  factory feature ${r.dir} --push`);
+    process.exit(0);
+  } catch (e) { if (e instanceof GitError) { console.error(e.message); process.exit(1); } throw e; }
+}
+if (cmd === "push" && arg) { // push the commits of a finished run (it was made with --commit, or its push was declined or failed)
+  const { pushRun } = await import("./gitops.ts");
+  const r = await pushRun(arg, process.argv.includes("--auto"), process.argv.find((a) => a.startsWith("--branch="))?.slice(9));
+  console.log(JSON.stringify(r, null, 2));
+  process.exit(r.pushed || (!r.stop) ? 0 : 1);
 }
 if (cmd === "sonar-check" && arg) {
   const s = await import("./sonar.ts");
@@ -30,7 +50,7 @@ if (cmd === "sonar-selftest") {
 if (cmd === "feature" && arg) {
   const { runFeature } = await import("./featureflow.ts");
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
-  const r = await runFeature({ src: arg, task, auto: process.argv.includes("--auto") });
+  const r = await runFeature({ src: arg, task, auto: process.argv.includes("--auto"), git: gitFlags() });
   console.log(JSON.stringify({ ...r, units: r.units.map((u) => `${u.id} ${u.status ?? "pending"}: ${u.title}`) }, null, 2));
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "done" ? 0 : 1);
@@ -84,7 +104,7 @@ if (cmd === "resume" && arg) { // continue a feature, chore or new-project run t
   const fs = await import("node:fs");
   const meta = JSON.parse(fs.readFileSync(`${arg}/run.json`, "utf8"));
   const flow = await import("./featureflow.ts");
-  const o = { src: meta.src, task: meta.task, resume: arg, auto: process.argv.includes("--auto") };
+  const o = { src: meta.src, task: meta.task, resume: arg, auto: process.argv.includes("--auto"), git: gitFlags() ?? meta.git }; // a resumed run keeps the git options it started with
   const r = await (meta.kind === "chore" ? flow.runChore(o) : meta.kind === "new-project" ? flow.runNewProject(o) : meta.kind === "feature" ? flow.runFeature(o) : Promise.reject(new Error(`resume is not supported for ${meta.kind} runs; start a new run`)));
   console.log(JSON.stringify({ status: r.status, reason: r.reason, runDir: r.runDir }, null, 2));
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir);
@@ -93,7 +113,7 @@ if (cmd === "resume" && arg) { // continue a feature, chore or new-project run t
 if (cmd === "chore" && arg) {
   const { runChore } = await import("./featureflow.ts");
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
-  const r = await runChore({ src: arg, task, auto: process.argv.includes("--auto") });
+  const r = await runChore({ src: arg, task, auto: process.argv.includes("--auto"), git: gitFlags() });
   console.log(JSON.stringify(r, null, 2));
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir);
   process.exit(r.status === "done" ? 0 : 1);
@@ -101,7 +121,7 @@ if (cmd === "chore" && arg) {
 if (cmd === "new-project" && arg) { // arg: a folder holding task.json; the project is built on a copy of templates/node-ts
   const { runNewProject } = await import("./featureflow.ts");
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
-  const r = await runNewProject({ task, auto: process.argv.includes("--auto") });
+  const r = await runNewProject({ task, auto: process.argv.includes("--auto"), git: gitFlags() });
   console.log(JSON.stringify({ ...r, units: r.units.map((u) => `${u.id} ${u.status ?? "pending"}: ${u.title}`) }, null, 2));
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir);
   process.exit(r.status === "done" ? 0 : 1);
@@ -170,5 +190,5 @@ if (cmd === "eval") {
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
-console.error("usage: factory <doctor | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
+console.error("usage: factory <doctor | clone <url> [--into=<dir>] | push <runDir> | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
 process.exit(2);

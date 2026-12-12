@@ -564,3 +564,49 @@ test("amend: with a human, approving the obsolete tests lets the tester rewrite 
     assert.match(readFileSync(`${r.runDir}/reviews/change-01.md`, "utf8"), /OBSOLETE[\s\S]*unknown codes now throw/); // what the human approved is on record
   } finally { setPrompter(undefined); }
 });
+
+// A real git repo (with a bare "private" remote): the run commits every finished unit as the factory and pushes after the final gate.
+async function gitSrc() {
+  const { cpSync, mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { spawnSync } = await import("node:child_process");
+  const root = mkdtempSync(resolve(tmpdir(), "factory-git-"));
+  const g = (cwd: string, ...a: string[]) => { const r = spawnSync("git", ["-c", "user.name=Real User", "-c", "user.email=real@example.com", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const remote = resolve(root, "remote.git"); g(root, "init", "--bare", "-q", "-b", "main", remote);
+  const src = resolve(root, "src"); cpSync(SRC, src, { recursive: true });
+  g(src, "init", "-q", "-b", "main"); g(src, "remote", "add", "origin", remote); g(src, "add", "-A"); g(src, "commit", "-q", "-m", "base by the user"); g(src, "push", "-q", "origin", "main");
+  return { src, remote, g };
+}
+
+test("git: --push commits each unit as the factory, then pushes the verified run to main after approval", async () => {
+  const f = await gitSrc();
+  script({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE, review: REVIEW_OK });
+  const r = await runFeature({ src: f.src, task: TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT, git: { commit: true, push: true } });
+  assert.equal(r.status, "done", r.reason);
+  assert.equal(r.git!.pushed!.branch, "main");
+  const log = f.g(f.remote, "log", "--format=%an|%ae|%cn|%s", "main").split("\n");
+  assert.match(log[0], /^Software Factory\|software-factory@factory\.invalid\|Software Factory\|factory: u1 expiry/);
+  assert.match(log[1], /^Real User\|/); // the user's own history is unchanged and the factory built on top of it
+  assert.equal(log.length, 2);
+  assert.match(f.g(f.remote, "show", "--name-only", "--format=", "main"), /test\/u1\.test\.ts/);
+  assert.doesNotMatch(f.g(f.remote, "show", "--name-only", "--format=", "main"), /\.factory|\.opencode|task\.json/);
+  assert.equal(f.g(f.src, "log", "--format=%an", "-1"), "Real User"); // the source repo itself was never touched
+});
+
+test("git: a failed run commits nothing and pushes nothing; --commit alone never pushes", async () => {
+  const f = await gitSrc();
+  script({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": () => {}, review: REVIEW_OK }); // coder does nothing: unit never goes green
+  const bad = await runFeature({ src: f.src, task: TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT, git: { commit: true, push: true } });
+  assert.notEqual(bad.status, "done");
+  assert.equal(f.g(f.remote, "log", "--format=%an", "main"), "Real User");
+  const g2 = await gitSrc();
+  script({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE, review: REVIEW_OK });
+  const ok = await runFeature({ src: g2.src, task: TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT, git: { commit: true } });
+  assert.equal(ok.status, "done", ok.reason);
+  assert.equal(ok.git!.pushed, undefined);
+  assert.equal(g2.g(g2.remote, "log", "--format=%an", "main"), "Real User"); // committed locally in the run, nothing pushed
+  const { pushRun } = await import("./gitops.ts");
+  const p = await pushRun(ok.runDir, true);
+  assert.equal(p.stop, undefined); assert.equal(p.pushed!.commits, 1);
+  assert.match(g2.g(g2.remote, "log", "--format=%an", "-1", "main"), /Software Factory/);
+});

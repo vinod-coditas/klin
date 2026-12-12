@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import type { Unit } from "./featureflow.ts";
 
 // Pure pieces of change-request handling (the orchestration is in featureflow.ts).
-const KEEP = new Set([".factory", ".opencode", "node_modules"]); // never part of a rollback copy (see runtime.saveCopy)
+const KEEP = new Set([".factory", ".opencode", ".git", "node_modules"]); // never part of a rollback copy (see runtime.saveCopy)
 
 // Put `work` exactly back to the `pre` copy taken before the interrupted step. Run scratch and the harness stay as they are.
 export function rollbackTo(pre: string, work: string): void {

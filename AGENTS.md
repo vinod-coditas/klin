@@ -32,6 +32,12 @@ Runs open-weight models. Full design and decisions: `docs/design.md`.
 - Applying plans only the delta on top of the work copy: finished and in-flight units are kept, unstarted ones are replaced, new units are `c<N>u<k>`; approved at a `change` gate (feedback allowed). Existing tests the change makes wrong need a human's yes; `--auto` never approves that (stops `needs-human`, change stays queued). Applied changes are in `changes.json`, `run.json` (cumulative task) and `audit.jsonl`.
 - `--now` also kills the step in flight: the work copy rolls back to the pre-step copy and the run continues as a resume. Works for feature, chore, new-project; not `fix`.
 
+## Git: clone, commit, push
+- `factory clone <https-or-ssh-url> [--into=<dir>]` — clone (or fast-forward) a private repo into `git-repos/<name>`. Credentials: a stored sign-in in your git credential manager (sign in once with a plain `git fetch`; the factory never opens a sign-in dialog) or ssh-agent, or `FACTORY_GIT_TOKEN` (sent only to the repo's host, via the process environment). URLs with embedded credentials are refused; secrets are masked in output.
+- `feature|fix|chore|new-project <dir> --commit` — one commit per finished unit (fix: one commit), made by the factory, never you: author and committer `Software Factory <software-factory@factory.invalid>` (override with `FACTORY_GIT_NAME` / `FACTORY_GIT_EMAIL`), unsigned, repo hooks off. `--push` also pushes to `origin` (implies `--commit`); `--branch=<b>` picks the branch (default: the repo's current one).
+- Push happens only after a verified run (final gate and review), asks you first (`--auto` skips the question, not the checks), is fast-forward only, never forced, and is refused if `origin` moved. Declined or failed: `factory push <runDir>`.
+- The source repo must have no uncommitted changes. The run's `.git` is moved out of the agents' folder (`<runDir>/gitdir`); only the orchestrator talks to the remote. Your source repo is never touched. A new project gets a fresh local repo (`--commit` only).
+
 ## Hard rules
 1. Agents run only inside the sandbox container on a git worktree. Never act on the host.
 2. A fix needs a recorded baseline and a failing test before any patch, and one confirmed hypothesis before the patch.

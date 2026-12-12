@@ -1,7 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { route } from "./router.ts";
 import { routerGate } from "./gate.ts";
+import { GitError, prepareRepo, shipRun } from "./gitops.ts";
+import type { GitOpts, Repo, Shipped } from "./gitops.ts";
 import type { Task } from "./router.ts";
 import { loadModels } from "./models.ts";
 import { blocking, formatFindings, runReview } from "./review.ts";
@@ -21,6 +23,7 @@ import { audit, overBudget, readJson, saveCopy, spent, step as rtStep } from "./
 import type { BaseCtx } from "./runtime.ts";
 
 export interface FixResult {
+  git?: Shipped; // the factory's commit and where it was pushed (only with --commit / --push)
   status: "fixed" | "escalated" | "needs-human";
   reason?: string;
   runDir: string;
@@ -40,12 +43,12 @@ interface Ctx extends BaseCtx { state: FixState }
 const step = (c: Ctx, phase: string, agent: string, vars: Record<string, string>, extraAllowed?: (p: string, before: Map<string, string>) => boolean) =>
   rtStep(c, "fix", phase, agent, vars, extraAllowed);
 
-export async function runFix(opts: { src: string; task: Task; auto?: boolean; modelsPath?: string; runRoot?: string }): Promise<FixResult> {
+export async function runFix(opts: { src: string; task: Task; auto?: boolean; git?: GitOpts; modelsPath?: string; runRoot?: string }): Promise<FixResult> {
   const t0 = Date.now();
   const models = loadModels(opts.modelsPath);
   const runDir = resolve(opts.runRoot ?? ".factory/runs", `fix-${Date.now()}`);
   mkdirSync(runDir, { recursive: true });
-  writeMeta(runDir, { kind: "fix", src: resolve(opts.src), task: opts.task });
+  writeMeta(runDir, { kind: "fix", src: resolve(opts.src), task: opts.task, git: opts.git });
   let sonarStatus: FixResult["sonar"] = "skipped"; // declared before finish(): the router path calls finish() early
   const finish = (c: Ctx | undefined, status: FixResult["status"], reason: string | undefined, extra: Partial<FixResult> = {}): FixResult => {
     const res: FixResult = {
@@ -65,6 +68,19 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; mo
   if (rg.note) audit(c, { step: "router", note: rg.note });
   try {
   const { maxRetries } = models.limits;
+  let repo: Repo | undefined;
+  if (opts.git?.commit || opts.git?.push) {
+    try { repo = prepareRepo(c.work, runDir, { resuming: false, branch: opts.git.branch }); audit(c, { step: "git", branch: repo.branch }); }
+    catch (e) { if (e instanceof GitError) return finish(c, "needs-human", e.message); throw e; }
+  }
+  const shipFix = async (r: FixResult): Promise<FixResult> => { // one commit for the verified fix, then the approved push
+    if (!repo) return r;
+    const s = await shipRun(c, repo, opts.git!, opts.auto ?? false, `fix: ${opts.task.title.slice(0, 100)}\n\nFactory-Run: ${basename(runDir)}`, []);
+    r.git = { commits: s.commits, pushed: s.pushed };
+    if (s.stop) { r.status = "needs-human"; r.reason = s.stop; }
+    writeFileSync(resolve(runDir, "result.json"), JSON.stringify(r, null, 2));
+    return r;
+  };
   const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: knowledge(c.work) };
 
   // 1. baseline
@@ -172,7 +188,7 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; mo
         if (!rv.parsed) return finish(c, "escalated", `reviewer produced no valid review after ${maxRetries} attempts`, { changed: p.changed });
         const must = blocking(rv.findings);
         audit(c, { step: "review", round, findings: rv.findings.length, blocking: must.length, items: rv.findings.map((f) => `${f.severity}/${f.category}: ${f.message.slice(0, 120)}`) });
-        if (!must.length) return finish(c, "fixed", undefined, { diff, changed: p.changed });
+        if (!must.length) return shipFix(finish(c, "fixed", undefined, { diff, changed: p.changed }));
         if (round > models.limits.maxCycles) return finish(c, "escalated", `review still has ${must.length} blocking finding(s) after ${models.limits.maxCycles} rework round(s): ${must.map((f) => f.message.slice(0, 80)).join(" | ")}`, { changed: p.changed });
         const pre = resolve(runDir, `pre-review-fix-${round}`);
         saveCopy(c.work, pre);

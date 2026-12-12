@@ -42,7 +42,7 @@ export function step(
 export function saveCopy(work: string, dest: string): void {
   rmSync(dest, { recursive: true, force: true });
   // Match against the path relative to the root: run folders live under .factory/, so testing the absolute path filtered out everything.
-  cpSync(work, dest, { recursive: true, filter: (p) => !/(^|[\\/])(\.factory|\.opencode|node_modules)([\\/]|$)/.test(relative(work, p)) });
+  cpSync(work, dest, { recursive: true, filter: (p) => !/(^|[\\/])(\.factory|\.opencode|\.git|node_modules)([\\/]|$)/.test(relative(work, p)) });
 }
 
 // Sonar baseline for a run. Optional: if SonarQube is down or fails, the gate is skipped and the result says so.

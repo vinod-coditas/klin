@@ -1,5 +1,5 @@
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { route, approvals } from "./router.ts";
 import type { Task } from "./router.ts";
 import { loadModels } from "./models.ts";
@@ -15,6 +15,8 @@ import type { Change } from "./inbox.ts";
 import { deltaUnits, describeChange, rollbackTo, validChangePlan } from "./change.ts";
 import type { ChangePlan } from "./change.ts";
 import { reviewGate, routerGate } from "./gate.ts";
+import { commitAll, GitError, prepareRepo, shipRun } from "./gitops.ts";
+import type { GitOpts, Repo, Shipped } from "./gitops.ts";
 import { writeMeta } from "./pr.ts";
 import { loadPractices } from "./practices.ts";
 import { loadLessons, recordLessons } from "./lessons.ts";
@@ -54,6 +56,7 @@ export interface FeatureResult {
   workDir?: string;
   sonar: "checked" | "skipped";
   units: Unit[];
+  git?: Shipped; // commits made in the run's repo, and where they were pushed (only with --commit / --push)
   changed: string[];
   newTests: string[]; // tests added by the feature
   seconds: number;
@@ -61,7 +64,7 @@ export interface FeatureResult {
   usageByAgent: Record<string, Usage>;
 }
 
-type BuildOpts = { task: Task; auto?: boolean; modelsPath?: string; runRoot?: string; resume?: string }; // resume = a run folder to continue
+type BuildOpts = { task: Task; auto?: boolean; git?: GitOpts; modelsPath?: string; runRoot?: string; resume?: string }; // resume = a run folder to continue
 export type BuildKind = "feature" | "new-project" | "chore";
 export const E2E_PREFIX = "e2e: "; // acceptance tests written first for a new project; red until the units make them pass
 export const SCAFFOLD = "templates/node-ts"; // dependency-free Node + TypeScript starting point (the sandbox cannot reach a package registry)
@@ -91,7 +94,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     src = resolve(runDir, "scaffold");
     cpSync(resolve(opts.template ?? SCAFFOLD), src, { recursive: true });
   }
-  if (!resuming) writeMeta(runDir, { kind, src: resolve(src), task: opts.task });
+  if (!resuming) writeMeta(runDir, { kind, src: resolve(src), task: opts.task, git: opts.git });
   // Resume: what an earlier attempt of this run already finished, read from its own audit log (agents are never re-run for it).
   const prior: Record<string, any>[] = resuming && existsSync(resolve(runDir, "audit.jsonl"))
     ? readFileSync(resolve(runDir, "audit.jsonl"), "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } })
@@ -130,6 +133,29 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
   const revise = (what: string, fb: string) => `\n\nThe reviewer did not approve your previous ${what}. Revise it to address this feedback and write the file again:\n${fb}\n`;
   try {
     const { maxRetries } = models.limits;
+    // --commit / --push: the run's repo (its .git is moved out of the agents' folder), the factory's own commits, and an approved push at the end.
+    const gitOpts = opts.git; const commits: string[] = []; let repo: Repo | undefined;
+    if (gitOpts?.commit || gitOpts?.push) {
+      if (kind === "new-project" && gitOpts.push) return finish(c, "needs-human", "a new project has no remote to push to: use --commit, then push the project folder yourself");
+      try { repo = prepareRepo(c.work, runDir, { resuming, branch: gitOpts.branch, allowInit: kind === "new-project" }); audit(c, { step: "git", branch: repo.branch }); }
+      catch (e) { if (e instanceof GitError) return finish(c, "needs-human", e.message); throw e; }
+    }
+    const commit = (what: string, detail = ""): string | undefined => { // returns the reason to stop; nothing to commit is fine
+      if (!repo) return undefined;
+      try {
+        const sha = commitAll(repo, `factory: ${what}\n\n${detail ? detail + "\n\n" : ""}Factory-Run: ${basename(runDir)}`);
+        if (sha) { commits.push(sha); audit(c, { step: "commit", sha, message: what }); }
+        return undefined;
+      } catch (e) { if (e instanceof GitError) return `git commit failed: ${e.message}`; throw e; }
+    };
+    const afterDone = async (r: FeatureResult): Promise<FeatureResult> => {
+      if (!repo || r.status !== "done") return r;
+      const s = await shipRun(c, repo, gitOpts!, auto, `factory: final changes after review\n\nFactory-Run: ${basename(runDir)}`, commits);
+      r.git = { commits: s.commits, pushed: s.pushed };
+      if (s.stop) { r.status = "needs-human"; r.reason = s.stop; }
+      writeFileSync(resolve(runDir, "result.json"), JSON.stringify(r, null, 2));
+      return r;
+    };
     const vars = { title: task.title, body: task.body ?? "", profile: knowledge(c.work) };
     // On resume the baseline comes from the file saved at the start of the run: the working copy has changed since.
     const baseFile = resolve(runDir, "baseline.json");
@@ -244,7 +270,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
         const n = notChore(plan); if (n) return n;
         if (gates.includes("plan")) { const stop = await gatePlan(); if (stop) return stop; }
         task.body = `${task.body ?? ""}\n\nChange request ${ch.id} (${ch.ts.slice(0, 10)}): ${ch.text}`; vars.body = task.body;
-        writeMeta(runDir, { kind, src: resolve(src), task });
+        writeMeta(runDir, { kind, src: resolve(src), task, git: opts.git });
         audit(c, { step: "change-applied", id: ch.id });
         settle(runDir, ch, "applied");
         ok = false; fb = "";
@@ -268,7 +294,9 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
         if (!ok) return finish(c, "escalated", `chore: tests still failing after ${maxRetries} attempts`);
         if (!pendingChanges(runDir).length) break; // nothing arrived while editing
       }
-      return finishUp();
+      const gc = commit(`chore ${task.title.slice(0, 70)}`);
+      if (gc) return finish(c, "escalated", gc);
+      return afterDone(await finishUp());
     }
     // 1. spec, with questions to the human (CLI) when something blocks
     let answers = "";
@@ -327,6 +355,8 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       }
       lastPre = undefined;
       if (!pending.size) return finish(c, "escalated", "could not write failing acceptance tests");
+      const ge = commit("acceptance tests (red)", [...pending].map((n) => `- ${n}`).join("\n"));
+      if (ge) return finish(c, "escalated", ge);
     }
 
     // 2. plan into units
@@ -415,7 +445,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       units = [...fixed, ...add];
       for (const o of cur.plan!.obsoletes ?? []) { obsolete.add(o.test); known.delete(o.test); }
       task.body = `${task.body ?? ""}\n\nChange request ${ch.id} (${ch.ts.slice(0, 10)}): ${ch.text}`; vars.body = task.body;
-      writeMeta(runDir, { kind, src: resolve(src), task });
+      writeMeta(runDir, { kind, src: resolve(src), task, git: opts.git });
       const specFile = resolve(c.work, ".factory", "spec.md");
       if (existsSync(specFile)) appendFileSync(specFile, `\n\n## Change request ${ch.id}\n${ch.text}\n`);
       const applied = readJson<AppliedChange[]>(changesFile) ?? [];
@@ -476,9 +506,11 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       if (!next) break; // the checkpoint above was the last look before the final gate
       const why = runUnit(next);
       if (why) return finish(c, "escalated", why);
+      const gu = commit(`${next.id} ${next.title.slice(0, 70)}`, next.acceptance.map((a) => `- ${a}`).join("\n")); // one commit per finished unit
+      if (gu) return finish(c, "escalated", gu);
     }
 
-    return finishUp();
+    return afterDone(await finishUp());
   } catch (e) {
     if (e instanceof ProviderError) return finish(c, "escalated", e.message);
     if (e instanceof ChangeRequested) { // `factory amend --now`: undo the step in flight, then continue as a resume; the checkpoint picks the change up
