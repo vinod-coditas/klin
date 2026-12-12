@@ -16,6 +16,7 @@
     "ui": "node --experimental-strip-types factory/cli.ts ui",
     "build-adapters": "node --experimental-strip-types factory/cli.ts build-adapters",
     "lint-harness": "node --experimental-strip-types factory/cli.ts lint-harness",
+    "ask": "node --experimental-strip-types factory/cli.ts ask",
     "fix": "node --experimental-strip-types factory/cli.ts fix",
     "eval:router": "node --experimental-strip-types factory/cli.ts eval-router",
     "eval": "node --experimental-strip-types factory/cli.ts eval",

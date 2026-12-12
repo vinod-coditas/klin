@@ -16,7 +16,8 @@
     "pr": "cheap",
     "memory": "cheap",
     "scout": "mid",
-    "judge": "strong"
+    "judge": "strong",
+    "ask": "mid"
   },
   "limits": {
     "maxRetries": 3,

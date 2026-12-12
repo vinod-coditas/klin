@@ -31,6 +31,7 @@ const EDIT_RULES: Record<string, (p: string) => boolean> = {
   review: (p) => p === ".factory/review.json",
   // read-only steps
   classify: () => false,
+  ask: () => false,
 };
 
 // Used by the post-step file sensor, so the hook and the sensor share one rule table.

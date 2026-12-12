@@ -516,3 +516,31 @@ test("lessons: taken from the run's own records, deduplicated, capped, scoped to
   writeFileSync(`${run}/result.json`, JSON.stringify({ status: "done" })); writeFileSync(`${run}/audit.jsonl`, ""); writeFileSync(`${run}/state.json`, "{}");
   assert.deepEqual(lessonsFrom(run), []); // a clean run teaches nothing
 });
+
+test("ask: read-only answer is recorded; a file change or empty reply escalates", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { runAsk } = await import("./askflow.ts");
+  const { setAgentRunner, emptyUsage } = await import("./agent.ts");
+  const { phaseAllows } = await import("./guard.ts");
+  assert.equal(phaseAllows("ask", "src/a.ts"), false); // ask may not edit anything
+  const src = mkdtempSync(join(tmpdir(), "ask-src-")); mkdirSync(join(src, "src"));
+  writeFileSync(join(src, "src", "a.ts"), "export const a = 1;\n");
+  const runRoot = mkdtempSync(join(tmpdir(), "ask-runs-"));
+  const run = (text: string, touch = false) => setAgentRunner((o) => {
+    if (touch) writeFileSync(join(o.dir, "src", "a.ts"), "export const a = 2;\n");
+    return { code: 0, stdout: "", stderr: "", usage: emptyUsage(), text };
+  });
+  try {
+    run("`a` is exported from src/a.ts:1");
+    const ok = await runAsk({ src, question: "What does a.ts export?", runRoot });
+    assert.equal(ok.status, "answered");
+    assert.match(readFileSync(join(ok.runDir, "answer.md"), "utf8"), /src\/a\.ts:1/);
+    run("changed it", true);
+    assert.equal((await runAsk({ src, question: "q", runRoot })).status, "escalated");
+    run("");
+    assert.equal((await runAsk({ src, question: "q", runRoot })).status, "escalated");
+    assert.equal(readFileSync(join(src, "src", "a.ts"), "utf8"), "export const a = 1;\n"); // original repo untouched
+  } finally { setAgentRunner(undefined); }
+});

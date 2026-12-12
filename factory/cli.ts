@@ -35,6 +35,14 @@ if (cmd === "feature" && arg) {
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "done" ? 0 : 1);
 }
+if (cmd === "ask" && arg) { // ask <repo> "question": read-only answer on a throwaway copy, audited like any run
+  const question = process.argv.slice(4).filter((a) => !a.startsWith("--")).join(" ").trim();
+  if (!question) { console.error('usage: ask <repoDir> "your question"'); process.exit(2); }
+  const r = await (await import("./askflow.ts")).runAsk({ src: arg, question });
+  console.log(r.status === "answered" ? r.answer : `escalated: ${r.reason}`);
+  console.error(`run: ${r.runDir}`);
+  process.exit(r.status === "answered" ? 0 : 1);
+}
 if (cmd === "backlog") {
   const b = await import("./backlog.ts");
   const flag = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
