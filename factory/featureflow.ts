@@ -23,6 +23,7 @@ import { registerUi, UI_CONFIG, UI_ERROR, UI_SPECS, validUi, writeUiConfig } fro
 import { commitAll, GitError, prepareRepo, shipRun } from "./gitops.ts";
 import type { GitOpts, Repo, Shipped } from "./gitops.ts";
 import { writeMeta } from "./pr.ts";
+import { uiDocs, uiPackage } from "./stack.ts";
 import { loadPractices } from "./practices.ts";
 import { loadLessons, recordLessons } from "./lessons.ts";
 import { knowledge } from "./codekb.ts";
@@ -171,6 +172,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     if (kind !== "new-project") {
       const pa = prepareApp(task, c.work, { resuming, ops: realOps(c, vars.profile), log: (e) => audit(c, e) });
       if (pa.error) return finish(c, "needs-human", pa.error);
+      const ui = uiPackage(c.work); if (ui && !resuming) audit(c, { step: "ui-package", name: ui, docs: uiDocs(c.work, ui) ?? "not found in node_modules (install may have skipped it)" });
       if (!resuming) writeMeta(runDir, { kind, src: resolve(src), task, git: opts.git }); // the detected start command is part of the run's record
     }
     if (task.ui) { registerUi(c.work, task.ui); writeUiConfig(c.work, task.ui); audit(c, { step: "ui", command: task.ui.command, url: task.ui.url }); }

@@ -10,7 +10,7 @@ Do these in order. Each step says what "good" looks like.
 4. **Provider host** is already in `egress.json` (`tokens.therixai.com`); agents can reach nothing else. The proxy restarts itself when the file changes.
    The two shared GPUs give about 12-15 tokens/s: the factory runs one agent at a time, waits and retries on 502/503/429, and gives each step up to 20 minutes (`limits.agentTimeoutSec`). Do not run several factory runs in parallel.
 5. **Check everything**: `npm run doctor -- --models`. Every line `ok`. If a model line says the proxy refused a host, add that host to `egress.json` and rerun.
-6. **Standards**: replace `standards/engineering.md` with the MockCompany rules (`- **ID**: rule`, one per line; `applies:` frontmatter scopes them). `npm run lint-harness` must say `harness ok`.
+6. **Standards**: replace `standards/engineering.md` with the company rules (`- **ID**: rule`, one per line; `applies:` frontmatter scopes them). `npm run lint-harness` must say `harness ok`.
 6b. **Brownfield repo**: once per repo, `node --experimental-strip-types factory/cli.ts practices <repoDir>` (it asks about doubtful conventions; `--auto` adopts only the clear ones). `... kb <repoDir>` prints the code map the agents will see.
 7. **Smoke run**: `npm run fix -- evals/fixtures/seeded-bug-1` should end `fixed`; `npm run feature -- evals/features/feature-1 --auto` should end `done`.
 8. **Monitor**: `npm run ui` and open http://127.0.0.1:4173.
