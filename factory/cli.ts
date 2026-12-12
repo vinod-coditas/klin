@@ -61,6 +61,25 @@ if (cmd === "eval-review") {
   console.log(JSON.stringify(r, null, 2));
   process.exit(r.inconclusive ? 3 : r.falsePositives || r.results.some((x) => !x.pass) ? 1 : 0);
 }
+if (cmd === "amend" && arg) { // amend <runDir> "change request" [--now]: send a change to a run from another terminal
+  const fs = await import("node:fs");
+  const inbox = await import("./inbox.ts");
+  const text = process.argv.slice(4).filter((x) => !x.startsWith("--")).join(" ").trim();
+  const now = process.argv.includes("--now");
+  if (!text) { console.error('usage: amend <runDir> <change request> [--now]'); process.exit(2); }
+  let meta: { kind: string };
+  try { meta = JSON.parse(fs.readFileSync(`${arg}/run.json`, "utf8")); } catch { console.error(`not a run folder: ${arg}`); process.exit(1); }
+  if (!["feature", "new-project", "chore"].includes(meta.kind)) { console.error(`${meta.kind} runs cannot take change requests; start a new run`); process.exit(1); }
+  try { if (JSON.parse(fs.readFileSync(`${arg}/result.json`, "utf8")).status === "done") { console.error("this run already finished; start a new run for the change"); process.exit(1); } } catch { /* no result yet: still running or stopped */ }
+  const ch = inbox.postChange(arg, text, now);
+  console.log(`queued ${ch.id} in ${arg}\\inbox`);
+  if (now) {
+    const n = inbox.killRunContainers(arg);
+    if (n) console.log(`stopped ${n} running container(s): the run rolls that step back and takes the change at once`);
+    else { inbox.clearUrgent(arg); console.log("nothing was running right now: the change is looked at at the next checkpoint"); }
+  } else console.log("It is looked at between units and before the final gate. If the run is stopped, 'factory resume' picks it up.");
+  process.exit(0);
+}
 if (cmd === "resume" && arg) { // continue a feature, chore or new-project run that stopped (provider outage, quota, crash)
   const fs = await import("node:fs");
   const meta = JSON.parse(fs.readFileSync(`${arg}/run.json`, "utf8"));
@@ -151,5 +170,5 @@ if (cmd === "eval") {
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
-console.error("usage: factory <doctor | ask <dir> <question> | fix <dir> | feature <dir> [--auto] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
+console.error("usage: factory <doctor | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
 process.exit(2);

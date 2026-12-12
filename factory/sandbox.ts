@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
 export const IMAGE = "factory-agent:dev";
@@ -46,9 +46,14 @@ export function ensureEgress(): void {
 
 // Hardened one-shot container: only `dir` is mounted, no caps, no privilege escalation, bounded memory/pids.
 // network "proxy": internal network + allowlist proxy (agents that call a model). "none": no network at all (test runs).
+// Thrown when `factory amend --now` asked the run to stop what it is doing (see inbox.ts). The orchestrator rolls the step back and resumes.
+export class ChangeRequested extends Error { constructor() { super("a change request (--now) interrupted the running step"); } }
+const interrupted = (dir: string): boolean => existsSync(resolve(dir, "..", "inbox", "NOW")); // a run's work dir sits next to its inbox/
+
 export function dockerRun(opts: {
   dir: string; args: string[]; entrypoint?: string; timeoutMs?: number; env?: Record<string, string>; network?: "proxy" | "none";
 }): RunResult {
+  if (interrupted(opts.dir)) throw new ChangeRequested();
   const network = opts.network ?? "none"; // default deny: a caller must ask for network access
   if (network === "proxy") ensureEgress();
   const proxyEnv = network === "proxy"
@@ -59,7 +64,7 @@ export function dockerRun(opts: {
     ...Object.entries({ ...opts.env, ...proxyEnv }).flatMap(([k, v]) => ["-e", `${k}=${v}`]), // non-secret values only
   ];
   const args = [
-    "run", "--rm",
+    "run", "--rm", "--label", `factory.workdir=${resolve(opts.dir)}`,
     "-v", `${resolve(opts.dir)}:/work`,
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--memory", "2g", "--pids-limit", "256",
@@ -69,6 +74,7 @@ export function dockerRun(opts: {
     IMAGE, ...opts.args,
   ];
   const r = spawnSync("docker", args, { encoding: "utf8", timeout: opts.timeoutMs ?? 300_000, maxBuffer: 64 * 1024 * 1024 });
+  if (interrupted(opts.dir)) throw new ChangeRequested(); // the container was killed by `amend --now`: its output is not trustworthy
   return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 

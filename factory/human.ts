@@ -58,3 +58,17 @@ export async function ask(auto: boolean, questions: string[]): Promise<{ answers
   }
   return { answers, mode: "human" };
 }
+
+// One-key choice with a quit option. auto picks autoKey; no terminal = no answer (callers stop, never guess).
+export async function choose(auto: boolean, text: string, options: { key: string; label: string }[], autoKey: string): Promise<{ key?: string; mode: Mode }> {
+  if (auto) return { key: autoKey, mode: "auto" };
+  if (!interactive()) return { mode: "unavailable" };
+  console.log(`\n${text}`);
+  for (let tries = 0; tries < 3; tries++) {
+    const a = await prompt(`${options.map((o) => `[${o.key}] ${o.label}`).join("   ")}   [q] stop here\n> `);
+    if (a === null || /^q(uit)?$/i.test(a)) return { key: "q", mode: "human" };
+    const hit = options.find((o) => o.key === a.trim().toLowerCase().slice(0, 1));
+    if (hit) return { key: hit.key, mode: "human" };
+  }
+  return { key: "q", mode: "human" };
+}

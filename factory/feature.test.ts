@@ -453,3 +453,112 @@ test("hitl: feedback at the first approval gate sends that step back, then the r
     assert.deepEqual(g.map((x) => x.approved), [false, true]);
   } finally { setPrompter(undefined); setAgentRunner(undefined); }
 });
+
+// ---- change requests: amend (queued, --now) ----
+const TEST2 = (o: AgentCall, rewrite = false) => {
+  const f = /Create the new file `([^`]+)`/.exec(o.prompt)![1];
+  w(o, f, `import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport * as m from "../src/coupon.ts";\n` +
+    `test("describeCoupon names the code", () => { assert.equal((m as any).describeCoupon(" save10 "), "SAVE10"); });\n`);
+  if (rewrite) { // the approved rewrite: drop the test the change made wrong
+    const p = resolve(o.dir, "test/coupon.test.ts");
+    writeFileSync(p, readFileSync(p, "utf8").replace(/test\("unknown coupon leaves the total unchanged"[\s\S]*?\n\}\);\n\n/, ""));
+  }
+};
+const CODE2 = (o: AgentCall) => appendFileSync(resolve(o.dir, "src/coupon.ts"), `\nexport function describeCoupon(code: string): string { return code.trim().toUpperCase(); }\n`);
+const CHANGE = "Also add describeCoupon(code) in src/coupon.ts that returns the trimmed, upper-cased code.";
+const changePlan = (extra: object = {}) => (o: AgentCall) => w(o, ".factory/change-plan.json", JSON.stringify({ restart: false, obsoletes: [], rewrites: [], units: [{ title: "describeCoupon", acceptance: ["describeCoupon returns the trimmed upper-cased code"] }], ...extra }));
+const runOpts = { src: SRC, task: TASK, modelsPath: `${ROOT}/models.json`, runRoot: ROOT };
+
+test("amend: a queued change is applied between units as a delta plan on top of the finished work", async () => {
+  const { postChange } = await import("./inbox.ts");
+  let posted = false;
+  setAgentRunner((o) => {
+    if (o.phase === "spec") SPEC(o); else if (o.phase === "plan") PLAN(o);
+    else if (o.phase === "unit-test") (/c1u1/.test(o.prompt) ? TEST2 : REDTEST)(o);
+    else if (o.phase === "unit-code") {
+      if (!posted && !/c1u1/.test(o.prompt)) { posted = true; postChange(resolve(o.dir, ".."), CHANGE); } // arrives while u1 is being coded, from "another terminal"
+      (/c1u1/.test(o.prompt) ? CODE2 : GOOD_CODE)(o);
+    } else if (o.phase === "change-plan") changePlan()(o);
+    else if (o.phase === "review") REVIEW_OK(o);
+    return out();
+  });
+  const r = await runFeature({ ...runOpts, auto: true });
+  assert.equal(r.status, "done", r.reason);
+  assert.deepEqual(r.units.map((u) => u.id), ["u1", "c1u1"]); // u1 stayed; the delta unit was added after it
+  assert.ok(r.units.every((u) => u.status === "done"));
+  const a = readAudit(r.runDir);
+  assert.ok(a.some((s) => s.step === "change-applied" && s.id === "c1"));
+  assert.ok(readFileSync(`${r.runDir}/inbox/applied/001.json`, "utf8").includes("describeCoupon"));
+  assert.match(JSON.parse(readFileSync(`${r.runDir}/run.json`, "utf8")).task.body, /Change request c1/); // run.json carries the cumulative task for resume
+  assert.match(readFileSync(`${r.workDir}/.factory/spec.md`, "utf8"), /## Change request c1/);
+  assert.ok(r.newTests.includes("describeCoupon names the code"));
+});
+
+test("amend --now: the step in flight is rolled back, the run resumes itself and applies the change", async () => {
+  const { postChange } = await import("./inbox.ts");
+  const { ChangeRequested } = await import("./sandbox.ts");
+  let interrupted = false;
+  setAgentRunner((o) => {
+    if (o.phase === "spec") SPEC(o); else if (o.phase === "plan") PLAN(o);
+    else if (o.phase === "unit-test") (/c1u1/.test(o.prompt) ? TEST2 : REDTEST)(o);
+    else if (o.phase === "unit-code") {
+      if (!interrupted && !/c1u1/.test(o.prompt)) { // `factory amend --now` kills the container mid-step: half-written code, then the interrupt
+        interrupted = true; w(o, "src/junk.ts", "export const half = ");
+        postChange(resolve(o.dir, ".."), CHANGE, true);
+        throw new ChangeRequested();
+      }
+      (/c1u1/.test(o.prompt) ? CODE2 : GOOD_CODE)(o);
+    } else if (o.phase === "change-plan") changePlan()(o);
+    else if (o.phase === "review") REVIEW_OK(o);
+    return out();
+  });
+  const r = await runFeature({ ...runOpts, auto: true });
+  assert.equal(r.status, "done", r.reason);
+  const a = readAudit(r.runDir);
+  assert.ok(a.some((s) => s.step === "interrupted" && s.rolledBack === true));
+  assert.ok(a.some((s) => s.step === "resume")); // it continued as a resume, not from scratch
+  assert.equal(a.filter((s) => s.step === "baseline").length, 1);
+  assert.equal(a.filter((s) => s.step === "spec").length, 1); // spec and plan were not redone
+  assert.ok(!readFileSync(`${r.workDir}/src/coupon.ts`, "utf8").includes("junk"));
+  assert.equal((await import("node:fs")).existsSync(`${r.workDir}/src/junk.ts`), false, "the half-written file was rolled back");
+});
+
+test("amend: a change that makes existing tests obsolete is never approved by --auto, and stays queued", async () => {
+  const { postChange, pendingChanges } = await import("./inbox.ts");
+  let posted = false;
+  setAgentRunner((o) => {
+    if (o.phase === "spec") SPEC(o); else if (o.phase === "plan") PLAN(o);
+    else if (o.phase === "unit-test") REDTEST(o);
+    else if (o.phase === "unit-code") { if (!posted) { posted = true; postChange(resolve(o.dir, ".."), CHANGE); } GOOD_CODE(o); }
+    else if (o.phase === "change-plan") changePlan({ obsoletes: [{ test: "unknown coupon leaves the total unchanged", why: "unknown codes now throw" }], rewrites: ["test/coupon.test.ts"] })(o);
+    return out();
+  });
+  const r = await runFeature({ ...runOpts, auto: true });
+  assert.equal(r.status, "needs-human");
+  assert.match(r.reason!, /obsolete[\s\S]*--auto never approves/);
+  assert.equal(pendingChanges(r.runDir).length, 1); // not lost: a human decides on resume
+  assert.match(readFileSync(`${r.workDir}/test/coupon.test.ts`, "utf8"), /unknown coupon leaves the total unchanged/); // tests untouched
+});
+
+test("amend: with a human, approving the obsolete tests lets the tester rewrite exactly those files", async () => {
+  const { postChange } = await import("./inbox.ts");
+  const { setPrompter } = await import("./human.ts");
+  let posted = false;
+  setAgentRunner((o) => {
+    if (o.phase === "spec") SPEC(o); else if (o.phase === "plan") PLAN(o);
+    else if (o.phase === "unit-test") { if (/c1u1/.test(o.prompt)) { assert.match(o.prompt, /test\/coupon\.test\.ts/); TEST2(o, true); } else REDTEST(o); }
+    else if (o.phase === "unit-code") { if (!posted && !/c1u1/.test(o.prompt)) { posted = true; postChange(resolve(o.dir, ".."), CHANGE); } (/c1u1/.test(o.prompt) ? CODE2 : GOOD_CODE)(o); }
+    else if (o.phase === "change-plan") changePlan({ obsoletes: [{ test: "unknown coupon leaves the total unchanged", why: "unknown codes now throw" }], rewrites: ["test/coupon.test.ts"] })(o);
+    else if (o.phase === "review") REVIEW_OK(o);
+    return out();
+  });
+  const shown: string[] = [];
+  setPrompter(async (q) => { shown.push(q); return q.includes("[a] apply") ? "a" : "y"; });
+  try {
+    const r = await runFeature({ ...runOpts, auto: false });
+    assert.equal(r.status, "done", r.reason);
+    assert.ok(readAudit(r.runDir).some((s) => s.step === "approve-change" && s.approved === true));
+    assert.doesNotMatch(readFileSync(`${r.workDir}/test/coupon.test.ts`, "utf8"), /unknown coupon leaves the total unchanged/);
+    assert.match(readFileSync(`${r.runDir}/reviews/change-01.md`, "utf8"), /OBSOLETE[\s\S]*unknown codes now throw/); // what the human approved is on record
+  } finally { setPrompter(undefined); }
+});

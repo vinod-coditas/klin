@@ -26,6 +26,11 @@ Runs open-weight models. Full design and decisions: `docs/design.md`.
 - Without `--auto` in a terminal, the spec/PRD, architecture and plan gates prompt: `y` approves, `q` (or Ctrl+C) stops, any other text is feedback and re-runs that step (max 2 revisions; every round is in `audit.jsonl` and `reviews/`). A stopped run continues with `factory resume <runDir>`.
 - The router is a safety net for the command you chose: unsure -> asks you (`--auto` proceeds as the command says); it reads another type -> only an interactive `y` overrides it (`--auto` never does). No terminal and no `--auto` -> `needs-human`, never a guess.
 
+## Change requests mid-run
+- `factory amend <runDir> "change"` (any terminal) queues it in `<runDir>/inbox/`. The run looks at it between units and before the final gate (never mid-step): apply / later / ignore. If the run is stopped, `resume` picks it up.
+- Applying plans only the delta on top of the work copy: finished and in-flight units are kept, unstarted ones are replaced, new units are `c<N>u<k>`; approved at a `change` gate (feedback allowed). Existing tests the change makes wrong need a human's yes; `--auto` never approves that (stops `needs-human`, change stays queued). Applied changes are in `changes.json`, `run.json` (cumulative task) and `audit.jsonl`.
+- `--now` also kills the step in flight: the work copy rolls back to the pre-step copy and the run continues as a resume. Works for feature, chore, new-project; not `fix`.
+
 ## Hard rules
 1. Agents run only inside the sandbox container on a git worktree. Never act on the host.
 2. A fix needs a recorded baseline and a failing test before any patch, and one confirmed hypothesis before the patch.

@@ -1,15 +1,19 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { route, approvals } from "./router.ts";
 import type { Task } from "./router.ts";
 import { loadModels } from "./models.ts";
-import { prepareWorkdir } from "./sandbox.ts";
+import { ChangeRequested, prepareWorkdir } from "./sandbox.ts";
 import { baseline, runTests } from "./tests.ts";
 import { addUsage, emptyUsage, totalTokens, ProviderError } from "./agent.ts";
 import type { Usage } from "./agent.ts";
 import { restore } from "./files.ts";
 import { analyze, setup as sonarSetup, sonarUp } from "./sonar.ts";
-import { ask } from "./human.ts";
+import { ask, choose } from "./human.ts";
+import { clearUrgent, pendingChanges, settle } from "./inbox.ts";
+import type { Change } from "./inbox.ts";
+import { deltaUnits, describeChange, rollbackTo, validChangePlan } from "./change.ts";
+import type { ChangePlan } from "./change.ts";
 import { reviewGate, routerGate } from "./gate.ts";
 import { writeMeta } from "./pr.ts";
 import { loadPractices } from "./practices.ts";
@@ -20,7 +24,9 @@ import type { Snapshot } from "./fix.ts";
 import { audit, overBudget, readJson, recordReview, saveCopy, sonarStart, spent, step } from "./runtime.ts";
 import type { BaseCtx } from "./runtime.ts";
 
-export interface Unit { id: string; title: string; acceptance: string[]; testFile: string; dependsOn?: string[]; status?: "done" | "failed" }
+export interface Unit { id: string; title: string; acceptance: string[]; testFile: string; dependsOn?: string[]; rewrites?: string[]; status?: "done" | "failed" }
+// One applied change request, kept in changes.json so a resumed run rebuilds the same unit list and the same approved-obsolete tests.
+interface AppliedChange { id: string; text: string; unitsAfter: Unit[]; obsolete: string[] }
 
 // A plan is valid when every unit is complete and `dependsOn` only names EARLIER units (so the build order is always executable).
 export function validPlan(p: unknown, maxUnits: number): p is Unit[] {
@@ -95,6 +101,12 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
   let sonar: FeatureResult["sonar"] = "skipped";
   let units: Unit[] = [];
   let newTests: string[] = [];
+  const task: Task = { ...opts.task }; // cumulative: applied change requests are appended to its body
+  const obsolete = new Set<string>(); // tests a human approved as obsolete because of a change request
+  let lastPre: string | undefined; // rollback copy of the step in flight; `amend --now` restores it
+  const changesFile = resolve(runDir, "changes.json");
+  const readAuditLog = (): Record<string, any>[] => existsSync(resolve(runDir, "audit.jsonl"))
+    ? readFileSync(resolve(runDir, "audit.jsonl"), "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) : [];
   const finish = (c: BaseCtx | undefined, status: FeatureResult["status"], reason?: string): FeatureResult => {
     const res: FeatureResult = {
       status, reason, runDir, workDir: c?.work, sonar, units, changed: [], newTests, seconds: (Date.now() - t0) / 1000,
@@ -105,20 +117,20 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     return res;
   };
 
-  const rt = route(opts.task);
+  const rt = route(task);
   const rg = await routerGate(kind, rt, auto); // the operator picked the workflow: confirm in a terminal when the router is unsure or disagrees
   if (!rg.ok) return finish(undefined, "needs-human", rg.reason);
   const gates = approvals(kind, kind === "new-project" ? "L" : rt.size);
   const maxUnits = kind === "new-project" ? 6 : 4;
   const isE2e = (name: string) => kind === "new-project" && name.startsWith(E2E_PREFIX);
 
-  const c: BaseCtx = { work: resuming ? resolve(runDir, "work") : prepareWorkdir(src, runDir), runDir, models, task: opts.task, usage: {}, practices: kind === "new-project" ? "" : loadPractices(src) + loadLessons(src) };
+  const c: BaseCtx = { work: resuming ? resolve(runDir, "work") : prepareWorkdir(src, runDir), runDir, models, task, usage: {}, practices: kind === "new-project" ? "" : loadPractices(src) + loadLessons(src) };
   if (rg.note) audit(c, { step: "router", note: rg.note });
   const overBy = (): string | undefined => overBudget(c) ? `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})` : undefined;
   const revise = (what: string, fb: string) => `\n\nThe reviewer did not approve your previous ${what}. Revise it to address this feedback and write the file again:\n${fb}\n`;
   try {
     const { maxRetries } = models.limits;
-    const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: knowledge(c.work) };
+    const vars = { title: task.title, body: task.body ?? "", profile: knowledge(c.work) };
     // On resume the baseline comes from the file saved at the start of the run: the working copy has changed since.
     const baseFile = resolve(runDir, "baseline.json");
     const saved = resuming ? readJson<Snapshot>(baseFile) : undefined;
@@ -138,7 +150,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     // 4. final gate: nothing that passed before may fail; no new Sonar issues. Rerun after every review rework.
     const gate = async (): Promise<string | undefined> => {
       const end = runTests(c.work);
-      const broke = base.passed.filter((n) => !end.passed.includes(n) && !base.flaky.includes(n));
+      const broke = base.passed.filter((n) => !end.passed.includes(n) && !base.flaky.includes(n) && !obsolete.has(n));
       newTests = end.passed.filter((n) => !base.passed.includes(n));
       let newIssues: string[] = [];
       if (sonarCfg) {
@@ -168,14 +180,37 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       audit(c, { step: "review", round, findings: rv.findings.length, blocking: must.length, items: rv.findings.map((f) => `${f.severity}/${f.category}: ${f.message.slice(0, 120)}`) });
       if (!must.length) break;
       if (round > maxRounds) return finish(c, "escalated", `review still has ${must.length} blocking finding(s) after ${maxRounds} rework round(s): ${must.map((f) => f.message.slice(0, 80)).join(" | ")}`);
+      lastPre = undefined;
       const pre = resolve(runDir, `pre-review-fix-${round}`);
-      saveCopy(c.work, pre);
+      saveCopy(c.work, pre); lastPre = pre;
       const s = step(c, kind, "review-fix", "coder", { ...vars, findings: formatFindings(must) });
       if (s.bad.length) { restore(pre, c.work, s.bad, []); return finish(c, "escalated", `review rework changed test files (${s.bad.join(", ")}); rolled back`); }
       const again = await gate();
       if (again) return finish(c, "escalated", `after review rework: ${again}`);
     }
+    lastPre = undefined;
     return finish(c, "done");
+    };
+
+    // Change requests (`factory amend`) are looked at between units and before the final gate, never in the middle of an agent step.
+    const decide = async (where: string, canDefer: boolean): Promise<{ stop?: string; apply: Change[] }> => {
+      const apply: Change[] = [];
+      for (const ch of pendingChanges(runDir)) {
+        const r = await choose(auto, `Change request ${ch.id} is waiting (${where}):\n  "${ch.text}"`,
+          [{ key: "a", label: "apply" }, ...(canDefer ? [{ key: "l", label: "later" }] : []), { key: "i", label: "ignore" }], "a");
+        audit(c, { step: "change-decision", id: ch.id, key: r.key, mode: r.mode });
+        if (r.key === undefined) return { stop: `change request ${ch.id} is waiting and no human is available to decide (use a terminal, or --auto to apply it)`, apply };
+        if (r.key === "q") return { stop: `stopped by the operator at change request ${ch.id}; it stays queued (resume the run to decide)`, apply };
+        if (r.key === "i") settle(runDir, ch, "ignored");
+        else if (r.key === "a") apply.push(ch);
+      }
+      return { apply };
+    };
+    const checkpoint = async (where: string, canDefer: boolean, applyOne: (ch: Change) => Promise<string | undefined>): Promise<string | undefined> => {
+      const d = await decide(where, canDefer);
+      if (d.stop) return d.stop;
+      for (const ch of d.apply) { const stop = await applyOne(ch); if (stop) return stop; }
+      return undefined;
     };
 
     // Chore: plan (approved), one behaviour-preserving edit with tests locked; the same final gate and review as a feature.
@@ -188,31 +223,53 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       const notChore = (p: string) => /^\s*NOT A CHORE:/im.test(p) ? `planner says this changes behaviour, so it is not a chore: ${p.split("\n").find((l) => /NOT A CHORE:/i.test(l))}` : undefined;
       const nc = notChore(plan);
       if (nc) return finish(c, "needs-human", nc);
+      const gatePlan = () => reviewGate({
+        auto, name: "plan", read: () => plan,
+        redo: (fb) => { const o = overBy(); if (o) return o; step(c, kind, "chore-plan", "planner", { ...vars, feedback: revise("chore plan", fb) }); plan = readPlan(); return plan.trim() ? notChore(plan) : "chore plan revision produced no .factory/chore-plan.md"; },
+        record: (g, shown, revision) => { audit(c, { step: "approve-plan", ...g, revision }); recordReview(c, "chore-plan", shown, g); },
+      });
       if (gates.includes("plan") && !planDone) {
-        const stop = await reviewGate({
-          auto, name: "plan", read: () => plan,
-          redo: (fb) => { const o = overBy(); if (o) return o; step(c, kind, "chore-plan", "planner", { ...vars, feedback: revise("chore plan", fb) }); plan = readPlan(); return plan.trim() ? notChore(plan) : "chore plan revision produced no .factory/chore-plan.md"; },
-          record: (g, shown, revision) => { audit(c, { step: "approve-plan", ...g, revision }); recordReview(c, "chore-plan", shown, g); },
-        });
+        const stop = await gatePlan();
         if (stop) return finish(c, "needs-human", stop);
       }
       let fb = "";
-      let ok = resuming && did("chore-green");
-      for (let attempt = 1; attempt <= maxRetries && !ok; attempt++) {
-        if (overBudget(c)) return finish(c, "escalated", `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`);
-        const pre = resolve(runDir, "pre-chore");
-        saveCopy(c.work, pre);
-        const s = step(c, kind, "chore", "coder", { ...vars, plan, feedback: fb && `\n${fb}\n` });
-        if (s.bad.length) { restore(pre, c.work, s.bad, []); fb = `You changed test files (${s.bad.join(", ")}). Tests are locked.`; continue; }
-        const t = runTests(c.work);
-        const broke = base.passed.filter((n) => !t.passed.includes(n) && !base.flaky.includes(n));
-        if (!t.failed.length && !broke.length) { ok = true; audit(c, { step: "chore-green", passed: t.passed.length }); }
-        else fb = `Tests fail after your change: ${[...t.failed, ...broke].join(", ")}.\n${t.raw.slice(-1200)}`;
+      const lastIdx = (n: string) => prior.map((x) => x.step).lastIndexOf(n);
+      let ok = resuming && lastIdx("chore-green") > lastIdx("change-applied"); // an applied change request means the edit must be redone
+      // A change request on a chore re-plans it (same approval) and redoes the edit on top of the current code.
+      const applyChoreChange = async (ch: Change): Promise<string | undefined> => {
+        const o = overBy(); if (o) return o;
+        step(c, kind, "chore-plan", "planner", { ...vars, body: `${task.body ?? ""}\n\nChange request ${ch.id}: ${ch.text}`, feedback: `\n\nA CHANGE REQUEST arrived after you made your plan. Rewrite the plan so it also covers it:\n${ch.text}\n` });
+        plan = readPlan();
+        if (!plan.trim()) return "chore plan produced no .factory/chore-plan.md after the change request";
+        const n = notChore(plan); if (n) return n;
+        if (gates.includes("plan")) { const stop = await gatePlan(); if (stop) return stop; }
+        task.body = `${task.body ?? ""}\n\nChange request ${ch.id} (${ch.ts.slice(0, 10)}): ${ch.text}`; vars.body = task.body;
+        writeMeta(runDir, { kind, src: resolve(src), task });
+        audit(c, { step: "change-applied", id: ch.id });
+        settle(runDir, ch, "applied");
+        ok = false; fb = "";
+        return undefined;
+      };
+      for (;;) {
+        const stop = await checkpoint(ok ? "before the final gate" : "before the edit", !ok, applyChoreChange);
+        if (stop) return finish(c, "needs-human", stop);
+        for (let attempt = 1; attempt <= maxRetries && !ok; attempt++) {
+          if (overBudget(c)) return finish(c, "escalated", `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`);
+          const pre = resolve(runDir, "pre-chore");
+          saveCopy(c.work, pre); lastPre = pre;
+          const s = step(c, kind, "chore", "coder", { ...vars, plan, feedback: fb && `\n${fb}\n` });
+          if (s.bad.length) { restore(pre, c.work, s.bad, []); fb = `You changed test files (${s.bad.join(", ")}). Tests are locked.`; continue; }
+          const t = runTests(c.work);
+          const broke = base.passed.filter((n) => !t.passed.includes(n) && !base.flaky.includes(n));
+          if (!t.failed.length && !broke.length) { ok = true; audit(c, { step: "chore-green", passed: t.passed.length }); }
+          else fb = `Tests fail after your change: ${[...t.failed, ...broke].join(", ")}.\n${t.raw.slice(-1200)}`;
+        }
+        lastPre = undefined;
+        if (!ok) return finish(c, "escalated", `chore: tests still failing after ${maxRetries} attempts`);
+        if (!pendingChanges(runDir).length) break; // nothing arrived while editing
       }
-      if (!ok) return finish(c, "escalated", `chore: tests still failing after ${maxRetries} attempts`);
       return finishUp();
     }
-
     // 1. spec, with questions to the human (CLI) when something blocks
     let answers = "";
     const specDone = resuming && did("spec") && existsSync(resolve(c.work, ".factory", "spec.md"));
@@ -259,7 +316,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       for (let attempt = 1; attempt <= maxRetries && !pending.size; attempt++) {
         if (overBudget(c)) return finish(c, "escalated", `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`);
         const pre = resolve(runDir, "pre-e2e");
-        saveCopy(c.work, pre);
+        saveCopy(c.work, pre); lastPre = pre;
         const s = step(c, kind, "e2e-test", "tester", { ...vars, feedback: fb && `\n${fb}\n` }, (p, before) => p === "test/e2e.test.ts" && !before.has(p));
         if (s.bad.length) { restore(pre, c.work, s.bad, []); fb = `You changed files you may not touch: ${s.bad.join(", ")}. Only add test/e2e.test.ts.`; continue; }
         const t = runTests(c.work);
@@ -268,6 +325,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
         if (fresh.length && fresh.every(isE2e) && !broke.length) { fresh.forEach((n) => pending.add(n)); audit(c, { step: "e2e-red", failing: fresh }); }
         else fb = broke.length ? `Existing tests broke: ${broke.join(", ")}.` : !fresh.length ? "None of your acceptance tests failed. They must fail now because the app does not exist yet." : `Every test name must start with "${E2E_PREFIX}". Offending: ${fresh.filter((n) => !isE2e(n)).join(", ")}`;
       }
+      lastPre = undefined;
       if (!pending.size) return finish(c, "escalated", "could not write failing acceptance tests");
     }
 
@@ -278,7 +336,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     // adaptive depth: a small feature whose spec already lists its criteria needs no planner call; one unit carries them all
     if (kind === "feature" && rt.size === "S") {
       const crit = criteriaFrom(specText);
-      if (crit.length >= 1 && crit.length <= 8) { units = [{ id: "u1", title: opts.task.title.slice(0, 80), acceptance: crit, testFile: "test/u1.test.ts" }]; via = "spec (small task: planner skipped)"; }
+      if (crit.length >= 1 && crit.length <= 8) { units = [{ id: "u1", title: task.title.slice(0, 80), acceptance: crit, testFile: "test/u1.test.ts" }]; via = "spec (small task: planner skipped)"; }
     }
     const planLoop = () => {
       for (let attempt = 1; attempt <= maxRetries && !units.length; attempt++) {
@@ -309,46 +367,126 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     // 3. each unit: red then green
     const known = new Set(base.passed);
     if (resuming) runTests(c.work).passed.forEach((n) => known.add(n)); // what passes now, after the units already finished
-    for (const u of units) {
-      if (resuming && did("green", u.id)) { u.status = "done"; continue; }
-      const uv = { profile: vars.profile, unitId: u.id, unitTitle: u.title, acceptance: u.acceptance.map((a) => `- ${a}`).join("\n"), testFile: u.testFile };
-      // red: new test file only; its tests must fail, and nothing that passed may break
+    if (resuming) { // change requests applied before the stop: same unit list, same approved-obsolete tests
+      const applied = readJson<AppliedChange[]>(changesFile) ?? [];
+      if (applied.length) units = applied[applied.length - 1].unitsAfter.map((u) => ({ ...u, status: undefined }));
+      for (const a of applied) for (const n of a.obsolete) { obsolete.add(n); known.delete(n); }
+      for (const u of units) if (did("green", u.id)) u.status = "done";
+    }
+
+    // A change request: plan only the delta on top of what is built. Finished and in-flight units are fixed; units not started are
+    // replaced by the delta plan. Existing tests that the change makes wrong need a human's explicit approval (never --auto).
+    const applyChange = async (ch: Change): Promise<string | undefined> => {
+      const redIds = new Set(readAuditLog().filter((x) => x.step === "red").map((x) => x.unit));
+      const fixed = units.filter((u) => u.status === "done" || redIds.has(u.id));
+      const open = units.filter((u) => !fixed.includes(u));
+      const lines = (us: Unit[], tag: (u: Unit) => string) => us.map((u) => `- ${u.id}: ${u.title}${tag(u)}`).join("\n") || "(none)";
+      const cv = {
+        ...vars, change: ch.text, fixed: lines(fixed, (u) => (u.status === "done" ? " [done]" : " [in progress]")), open: lines(open, () => ""),
+        known: [...known].slice(0, 300).map((n) => `- ${n}`).join("\n") || "(none)",
+      };
+      const planFile = resolve(c.work, ".factory", "change-plan.json");
+      const cur: { plan?: ChangePlan } = {};
+      const produce = (feedback: string): string | undefined => {
+        cur.plan = undefined;
+        let fbk = feedback;
+        for (let attempt = 1; attempt <= maxRetries && !cur.plan; attempt++) {
+          const o = overBy(); if (o) return o;
+          rmSync(planFile, { force: true });
+          step(c, kind, "change-plan", "planner", { ...cv, feedback: fbk });
+          const p = readJson<ChangePlan>(planFile);
+          const bad = validChangePlan(p, known, (f) => existsSync(resolve(c.work, f)), maxUnits);
+          if (bad) fbk = `${feedback}\n\nYour last change-plan.json was invalid: ${bad}.\n`; else cur.plan = p;
+        }
+        return cur.plan ? undefined : "could not produce a valid change plan";
+      };
+      const restartMsg = () => `change request ${ch.id} contradicts the approved spec/architecture (${cur.plan!.reason}), so the finished work cannot be built on. It stays queued: change it with \`factory amend\` or start a new run`;
+      let stop = produce("");
+      if (stop) return stop;
+      if (cur.plan!.restart) return restartMsg();
+      if (auto && cur.plan!.obsoletes?.length) return `change request ${ch.id} makes existing tests obsolete (${cur.plan!.obsoletes.map((o) => o.test).join("; ")}); --auto never approves that, rerun in a terminal`;
+      stop = await reviewGate({
+        auto, name: "change", read: () => describeChange(ch.id, ch.text, fixed, deltaUnits(ch.id, cur.plan!), cur.plan!),
+        redo: (fb) => produce(revise("change plan", fb)) ?? (cur.plan!.restart ? restartMsg() : undefined),
+        record: (g, shown, revision) => { audit(c, { step: "approve-change", id: ch.id, ...g, revision }); recordReview(c, "change", shown, g); },
+      });
+      if (stop) return stop;
+      const add = deltaUnits(ch.id, cur.plan!);
+      units = [...fixed, ...add];
+      for (const o of cur.plan!.obsoletes ?? []) { obsolete.add(o.test); known.delete(o.test); }
+      task.body = `${task.body ?? ""}\n\nChange request ${ch.id} (${ch.ts.slice(0, 10)}): ${ch.text}`; vars.body = task.body;
+      writeMeta(runDir, { kind, src: resolve(src), task });
+      const specFile = resolve(c.work, ".factory", "spec.md");
+      if (existsSync(specFile)) appendFileSync(specFile, `\n\n## Change request ${ch.id}\n${ch.text}\n`);
+      const applied = readJson<AppliedChange[]>(changesFile) ?? [];
+      applied.push({ id: ch.id, text: ch.text, unitsAfter: units.map((u) => ({ ...u, status: undefined })), obsolete: [...obsolete] });
+      writeFileSync(changesFile, JSON.stringify(applied, null, 2));
+      audit(c, { step: "change-applied", id: ch.id, units: add.map((u) => u.id), obsoletes: (cur.plan!.obsoletes ?? []).map((o) => o.test) });
+      settle(runDir, ch, "applied");
+      return undefined;
+    };
+
+    // One unit: tests first (must fail), then code (must pass). Returns the reason to escalate, or undefined when the unit is done.
+    const runUnit = (u: Unit): string | undefined => {
+      const uv = {
+        profile: vars.profile, unitId: u.id, unitTitle: u.title, acceptance: u.acceptance.map((a) => `- ${a}`).join("\n"), testFile: u.testFile,
+        rewrites: u.rewrites?.length ? `\nYou may ALSO rewrite these existing test files, because an approved change request made some of their tests obsolete: ${u.rewrites.join(", ")}. Keep every test there that is still correct; change only what the change request invalidates.\n` : "",
+      };
+      // red: new test file only (plus files a human approved for rewriting); its tests must fail, and nothing that passed may break
       let red = resuming && did("red", u.id);
-      feedback = "";
+      let fbk = "";
       for (let attempt = 1; attempt <= maxRetries && !red; attempt++) {
-        if (overBudget(c)) return finish(c, "escalated", `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`);
+        const o = overBy(); if (o) return o;
         const pre = resolve(runDir, `pre-${u.id}-test`);
-        saveCopy(c.work, pre);
-        const s = step(c, kind, "unit-test", "tester", { ...uv, feedback: feedback && `\n${feedback}\n` }, (p, before) => p.startsWith("test/") && !before.has(p));
-        if (s.bad.length) { restore(pre, c.work, s.bad, []); feedback = `You changed files you may not touch: ${s.bad.join(", ")}. Only add ${u.testFile}.`; continue; }
+        saveCopy(c.work, pre); lastPre = pre;
+        const s = step(c, kind, "unit-test", "tester", { ...uv, feedback: fbk && `\n${fbk}\n` }, (p, before) => p.startsWith("test/") && (!before.has(p) || (u.rewrites ?? []).includes(p)));
+        if (s.bad.length) { restore(pre, c.work, s.bad, []); fbk = `You changed files you may not touch: ${s.bad.join(", ")}. Only add ${u.testFile}${u.rewrites?.length ? ` (and rewrite ${u.rewrites.join(", ")})` : ""}.`; continue; }
         const t = runTests(c.work);
         const fresh = t.failed.filter((n) => !known.has(n) && !isE2e(n)); // acceptance tests are expected to be failing: they prove nothing about this unit
         const broke = [...known].filter((n) => !t.passed.includes(n));
         if (fresh.length && !broke.length) { red = true; u.status = undefined; audit(c, { step: "red", unit: u.id, failing: fresh }); }
-        else feedback = broke.length ? `Existing tests broke: ${broke.join(", ")}.` : "None of your new tests failed. They must fail now because the feature is missing.";
+        else fbk = broke.length ? `Existing tests broke: ${broke.join(", ")}.` : "None of your new tests failed. They must fail now because the feature is missing.";
       }
-      if (!red) { u.status = "failed"; return finish(c, "escalated", `unit ${u.id}: could not write failing tests`); }
+      lastPre = undefined;
+      if (!red) { u.status = "failed"; return `unit ${u.id}: could not write failing tests`; }
 
       // green: code only; all tests must pass, test files untouched (enforced by the phase guard)
       let green = false;
-      feedback = "";
+      fbk = "";
       for (let attempt = 1; attempt <= maxRetries && !green; attempt++) {
-        if (overBudget(c)) return finish(c, "escalated", `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`);
+        const o = overBy(); if (o) return o;
         const pre = resolve(runDir, `pre-${u.id}-code`);
-        saveCopy(c.work, pre);
-        const s = step(c, kind, "unit-code", "coder", { ...uv, feedback: feedback && `\n${feedback}\n` });
-        if (s.bad.length) { restore(pre, c.work, s.bad, []); feedback = `You changed test files (${s.bad.join(", ")}). Fix the code, never the tests.`; continue; }
+        saveCopy(c.work, pre); lastPre = pre;
+        const s = step(c, kind, "unit-code", "coder", { ...uv, feedback: fbk && `\n${fbk}\n` });
+        if (s.bad.length) { restore(pre, c.work, s.bad, []); fbk = `You changed test files (${s.bad.join(", ")}). Fix the code, never the tests.`; continue; }
         const t = runTests(c.work);
         if (!t.failed.filter((n) => !isE2e(n)).length) { green = true; t.passed.forEach((n) => known.add(n)); audit(c, { step: "green", unit: u.id, passed: t.passed.length, files: s.changed }); }
-        else feedback = `These tests still fail: ${t.failed.filter((n) => !isE2e(n)).join(", ")}.\n${t.raw.slice(-1200)}`;
+        else fbk = `These tests still fail: ${t.failed.filter((n) => !isE2e(n)).join(", ")}.\n${t.raw.slice(-1200)}`;
       }
-      if (!green) { u.status = "failed"; return finish(c, "escalated", `unit ${u.id}: tests still failing after ${maxRetries} attempts`); }
+      lastPre = undefined;
+      if (!green) { u.status = "failed"; return `unit ${u.id}: tests still failing after ${maxRetries} attempts`; }
       u.status = "done";
+      return undefined;
+    };
+
+    for (;;) {
+      const stop = await checkpoint("before the next unit", units.some((u) => u.status !== "done"), applyChange);
+      if (stop) return finish(c, "needs-human", stop);
+      const next = units.find((u) => u.status !== "done");
+      if (!next) break; // the checkpoint above was the last look before the final gate
+      const why = runUnit(next);
+      if (why) return finish(c, "escalated", why);
     }
 
     return finishUp();
   } catch (e) {
     if (e instanceof ProviderError) return finish(c, "escalated", e.message);
+    if (e instanceof ChangeRequested) { // `factory amend --now`: undo the step in flight, then continue as a resume; the checkpoint picks the change up
+      if (lastPre) rollbackTo(lastPre, c.work);
+      clearUrgent(runDir);
+      audit(c, { step: "interrupted", by: "change request (--now)", rolledBack: lastPre !== undefined });
+      return runBuild(kind, { ...opts, task, resume: runDir });
+    }
     throw e;
   }
 }

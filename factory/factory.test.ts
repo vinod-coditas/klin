@@ -618,3 +618,75 @@ test("router gate: the operator's command wins only with a yes; --auto settles u
     assert.match((await routerGate("new-project", rt("unknown"), false)).reason!, /no human available/);
   } finally { setPrompter(undefined); }
 });
+
+// ---- change requests (amend) ----
+test("inbox: changes are numbered and read in order; --now leaves a marker that interrupts the sandbox before any container starts", async () => {
+  const { mkdtempSync, mkdirSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { postChange, pendingChanges, settle, urgentPending, clearUrgent } = await import("./inbox.ts");
+  const { dockerRun, ChangeRequested } = await import("./sandbox.ts");
+  const run = mkdtempSync(join(tmpdir(), "inbox-")); mkdirSync(join(run, "work"));
+  const a = postChange(run, "first"); const b = postChange(run, "second", true);
+  assert.deepEqual([a.id, b.id], ["c1", "c2"]);
+  assert.deepEqual(pendingChanges(run).map((c) => c.text), ["first", "second"]);
+  assert.equal(urgentPending(run), true);
+  assert.throws(() => dockerRun({ dir: join(run, "work"), args: [] }), ChangeRequested); // the kill from `amend --now` surfaces as an interrupt
+  clearUrgent(run);
+  assert.equal(urgentPending(run), false);
+  settle(run, a, "applied");
+  assert.deepEqual(pendingChanges(run).map((c) => c.id), ["c2"]);
+  assert.equal(postChange(run, "third").id, "c3"); // numbering survives settled changes
+});
+
+test("change plan: validates obsoletes against passing tests, rewrites against real files, and assigns ids itself", async () => {
+  const { validChangePlan, deltaUnits, describeChange } = await import("./change.ts");
+  const known = new Set(["valid coupon reduces the total"]);
+  const exists = (f: string) => f === "test/coupon.test.ts";
+  const unit = { title: "due dates", acceptance: ["a todo can have a due date"] };
+  assert.equal(validChangePlan({ units: [unit] }, known, exists, 4), undefined);
+  assert.equal(validChangePlan({ units: [] }, known, exists, 4), undefined); // nothing left to build is fine
+  assert.match(validChangePlan({ units: [unit, unit, unit] }, known, exists, 2)!, /at most 2/);
+  assert.match(validChangePlan({ units: [{ title: "x", acceptance: [] }] }, known, exists, 4)!, /acceptance/);
+  assert.match(validChangePlan({ units: [unit], obsoletes: [{ test: "made up", why: "w" }], rewrites: ["test/coupon.test.ts"] }, known, exists, 4)!, /not a currently passing test/);
+  assert.match(validChangePlan({ units: [unit], obsoletes: [{ test: "valid coupon reduces the total", why: "w" }], rewrites: ["test/nope.test.ts"] }, known, exists, 4)!, /existing test/);
+  assert.match(validChangePlan({ units: [unit], obsoletes: [{ test: "valid coupon reduces the total", why: "w" }] }, known, exists, 4)!, /go together/);
+  assert.match(validChangePlan({ units: [], obsoletes: [{ test: "valid coupon reduces the total", why: "w" }], rewrites: ["test/coupon.test.ts"] }, known, exists, 4)!, /at least one unit/);
+  assert.equal(validChangePlan({ restart: true, reason: "different product", units: [] }, known, exists, 4), undefined);
+  assert.match(validChangePlan({ restart: true, units: [] }, known, exists, 4)!, /reason/);
+  const plan = { units: [unit, { title: "b", acceptance: ["x"], dependsOn: ["c1u1", "ghost"] }], obsoletes: [{ test: "valid coupon reduces the total", why: "total now includes tax" }], rewrites: ["test/coupon.test.ts"] };
+  const u = deltaUnits("c1", plan);
+  assert.deepEqual(u.map((x) => [x.id, x.testFile]), [["c1u1", "test/c1u1.test.ts"], ["c1u2", "test/c1u2.test.ts"]]);
+  assert.deepEqual(u[1].dependsOn, ["c1u1"]); // unknown dependencies are dropped
+  assert.deepEqual(u[0].rewrites, ["test/coupon.test.ts"]);
+  assert.match(describeChange("c1", "add tax", [], u, plan), /EXISTING TESTS THAT BECOME OBSOLETE[\s\S]*total now includes tax[\s\S]*test\/coupon\.test\.ts/);
+});
+
+test("rollbackTo: restores the pre-step copy exactly and leaves the run scratch alone", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { rollbackTo } = await import("./change.ts");
+  const root = mkdtempSync(join(tmpdir(), "rb-")); const pre = join(root, "pre"), work = join(root, "work");
+  mkdirSync(join(pre, "src"), { recursive: true }); writeFileSync(join(pre, "src", "a.ts"), "one");
+  mkdirSync(join(work, "src"), { recursive: true }); mkdirSync(join(work, ".factory"), { recursive: true });
+  writeFileSync(join(work, "src", "a.ts"), "half-written"); writeFileSync(join(work, "src", "junk.ts"), "x"); writeFileSync(join(work, ".factory", "spec.md"), "keep me");
+  rollbackTo(pre, work);
+  assert.equal(readFileSync(join(work, "src", "a.ts"), "utf8"), "one");
+  assert.equal(existsSync(join(work, "src", "junk.ts")), false);
+  assert.equal(readFileSync(join(work, ".factory", "spec.md"), "utf8"), "keep me");
+});
+
+test("choose: auto picks, no terminal gives no answer, q and Ctrl+C stop, bad keys are asked again", async () => {
+  const { choose, setPrompter } = await import("./human.ts");
+  const opts = [{ key: "a", label: "apply" }, { key: "i", label: "ignore" }];
+  try {
+    assert.deepEqual(await choose(true, "t", opts, "a"), { key: "a", mode: "auto" });
+    setPrompter(undefined);
+    assert.equal((await choose(false, "t", opts, "a")).key, undefined); // the test runner has no terminal
+    const answers = ["zzz", "I"]; setPrompter(async () => answers.shift() ?? null);
+    assert.equal((await choose(false, "t", opts, "a")).key, "i");
+    setPrompter(async () => "q"); assert.equal((await choose(false, "t", opts, "a")).key, "q");
+    setPrompter(async () => null); assert.equal((await choose(false, "t", opts, "a")).key, "q");
+  } finally { setPrompter(undefined); }
+});
