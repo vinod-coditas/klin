@@ -31,20 +31,20 @@ test("stack standards: a change may not introduce a forbidden auth or UI library
 
 test("stack standards: sealed Sunset props, exposed client secret, Potato request without PKCE or state", async () => {
   const { contentFindings } = await import("./stack.ts");
-  const ok = `import { Button, Stack } from "@coditas-ai/sunset-ui";\nexport const A = () => <Stack gap={2}><div className="mt-4"><Button onClick={() => go()}>Save</Button></div></Stack>;\n`;
+  const ok = `import { Button, Stack } from "@MockCompany-ai/sunset-ui";\nexport const A = () => <Stack gap={2}><div className="mt-4"><Button onClick={() => go()}>Save</Button></div></Stack>;\n`;
   assert.deepEqual(contentFindings("a.tsx", "", ok), []); // className on OUR wrapper element is fine; a handler with => is fine
 
-  const bad = `import { Button as B, Card } from "@coditas-ai/sunset-ui";\nexport const A = () => <Card style={{ margin: 4 }}><B className="x" onClick={() => go()}>Save</B></Card>;\n`;
+  const bad = `import { Button as B, Card } from "@MockCompany-ai/sunset-ui";\nexport const A = () => <Card style={{ margin: 4 }}><B className="x" onClick={() => go()}>Save</B></Card>;\n`;
   const f = contentFindings("a.tsx", ok, bad);
   assert.equal(f.length, 1);
   assert.match(f[0].message, /UI-2/);
   assert.deepEqual(contentFindings("a.tsx", bad, bad), []); // already there before the change: not blamed
 
   // the three components Sunset leaves open on purpose are never flagged
-  const open = `import { HoverCardTrigger, ContextMenuTrigger, InputGroupButton } from "@coditas-ai/sunset-ui";\nexport const A = () => <><HoverCardTrigger asChild className="x"><a href="/u">Ann</a></HoverCardTrigger><ContextMenuTrigger style={{ a: 1 }}>x</ContextMenuTrigger><InputGroupButton className="y">go</InputGroupButton></>;\n`;
+  const open = `import { HoverCardTrigger, ContextMenuTrigger, InputGroupButton } from "@MockCompany-ai/sunset-ui";\nexport const A = () => <><HoverCardTrigger asChild className="x"><a href="/u">Ann</a></HoverCardTrigger><ContextMenuTrigger style={{ a: 1 }}>x</ContextMenuTrigger><InputGroupButton className="y">go</InputGroupButton></>;\n`;
   assert.deepEqual(contentFindings("c.tsx", "", open), []);
 
-  const multi =`import { Button } from "@coditas-ai/sunset-ui/button";\nexport const A = () => (\n  <Button\n    variant="outline"\n    asChild\n  >x</Button>\n);\n`;
+  const multi =`import { Button } from "@MockCompany-ai/sunset-ui/button";\nexport const A = () => (\n  <Button\n    variant="outline"\n    asChild\n  >x</Button>\n);\n`;
   assert.match(contentFindings("b.tsx", "", multi)[0].message, /UI-2/);
 
   const secret = contentFindings("env.ts", "", "const s = process.env.NEXT_PUBLIC_POTATO_CLIENT_SECRET;\n");
@@ -52,10 +52,10 @@ test("stack standards: sealed Sunset props, exposed client secret, Potato reques
   assert.match(secret[0].message, /AUTH-3/);
   assert.deepEqual(contentFindings("env.ts", "", "const s = process.env.POTATO_CLIENT_SECRET;\n"), []); // server-only variable
 
-  const noPkce = 'const u = "https://potato.coditas.org/auth?" + new URLSearchParams({ response_type: "code", client_id });';
+  const noPkce = 'const u = "https://potato.MockCompany.org/auth?" + new URLSearchParams({ response_type: "code", client_id });';
   const m = contentFindings("login.ts", "", noPkce).map((x) => x.message).join("\n");
   assert.match(m, /AUTH-1: .*PKCE/);
   assert.match(m, /AUTH-2: .*state/);
-  const good = 'const u = "https://potato.coditas.org/auth?" + new URLSearchParams({ response_type: "code", client_id, code_challenge, code_challenge_method: "S256", state });';
+  const good = 'const u = "https://potato.MockCompany.org/auth?" + new URLSearchParams({ response_type: "code", client_id, code_challenge, code_challenge_method: "S256", state });';
   assert.deepEqual(contentFindings("login.ts", "", good), []);
 });

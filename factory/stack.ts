@@ -17,7 +17,7 @@ const read = (p: string) => { try { return readFileSync(p, "utf8"); } catch { re
 const deps = (text: string): Set<string> => { try { const j = JSON.parse(text); return new Set(Object.keys({ ...j.dependencies, ...j.devDependencies })); } catch { return new Set(); } };
 
 // Names a file imports from Sunset UI (main entry or a per-component entry point).
-const sunsetNames = (text: string): string[] => [...text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']@coditas-ai\/sunset-ui(?:\/[\w-]+)?["']/g)]
+const sunsetNames = (text: string): string[] => [...text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']@MockCompany-ai\/sunset-ui(?:\/[\w-]+)?["']/g)]
   .flatMap((m) => m[1].split(",").map((s) => s.trim().split(/\s+as\s+/).pop()!.trim()).filter((n) => /^[A-Z]\w*$/.test(n)));
 // A Sunset component carrying className, style, asChild or render: the library drops these props, so using them is always a mistake.
 // Exceptions from Sunset's rules.md: three components accept these props on purpose.
@@ -32,7 +32,7 @@ export function contentFindings(file: string, old: string, now: string): Finding
   if (sealBreaks(now) > sealBreaks(old)) add("major", "standards", "UI-2: a Sunset UI component is given className, style, asChild or render; Sunset drops these props, so the styling never applies.", "Remove the prop; wrap the component in your own element for layout, or use Page, Section, Grid, Stack.");
   const pub = /\b(?:NEXT_PUBLIC|VITE|REACT_APP)_\w*SECRET\w*/g;
   if ((now.match(pub) ?? []).length > (old.match(pub) ?? []).length) add("blocker", "security", "AUTH-3: a client secret is exposed through a browser-visible environment variable (NEXT_PUBLIC_, VITE_ or REACT_APP_).", "Keep client_secret in backend-only configuration and run the code-for-token exchange on the server.");
-  if (/potato\.coditas\.org/.test(now) && /response_type/.test(now)) {
+  if (/potato\.MockCompany\.org/.test(now) && /response_type/.test(now)) {
     if (!/code_challenge/.test(now)) add("major", "security", "AUTH-1: a Potato authorization request is built without a PKCE code_challenge (S256), which Potato requires.", "Generate a code_verifier, send its SHA-256 code_challenge with code_challenge_method=S256, and keep the verifier on the server.");
     if (!/\bstate\b/.test(now)) add("major", "security", "AUTH-2: a Potato authorization request is built without a state value, so the callback cannot be checked against CSRF.", "Send a random state and verify it on the callback before exchanging the code.");
   }

@@ -1,21 +1,21 @@
 {
-  "_note": "Machine-checked parts of standards/coditas-stack.md. `forbid` entries match an import specifier or dependency by prefix; only imports/dependencies a change INTRODUCES are flagged. Sources (need a Coditas sign-in): https://potato.coditas.org/docs/auth/overview and https://sunset-ui.therixai.com/docs/getting-started",
+  "_note": "Machine-checked parts of standards/MockCompany-stack.md. `forbid` entries match an import specifier or dependency by prefix; only imports/dependencies a change INTRODUCES are flagged. Sources (need a MockCompany sign-in): https://potato.MockCompany.org/docs/auth/overview and https://sunset-ui.therixai.com/docs/getting-started",
   "rules": [
     {
       "id": "AUTH-1",
       "area": "login",
-      "use": "Potato (OAuth 2.0 / OIDC Authorization Code with PKCE at https://potato.coditas.org/auth)",
+      "use": "Potato (OAuth 2.0 / OIDC Authorization Code with PKCE at https://potato.MockCompany.org/auth)",
       "package": null,
       "forbid": ["passport", "next-auth", "@auth/", "@auth0/", "firebase/auth", "@clerk/", "@supabase/auth", "keycloak-js", "jsonwebtoken", "bcrypt", "bcryptjs", "express-session", "oidc-client", "oidc-client-ts", "openid-client"],
-      "reason": "Coditas apps sign users in through Potato; do not add another auth library or hand-rolled login."
+      "reason": "MockCompany apps sign users in through Potato; do not add another auth library or hand-rolled login."
     },
     {
       "id": "UI-1",
       "area": "ui",
       "use": "Sunset UI",
-      "package": "@coditas-ai/sunset-ui",
+      "package": "@MockCompany-ai/sunset-ui",
       "forbid": ["@mui/", "@material-ui/", "antd", "@ant-design/", "@chakra-ui/", "react-bootstrap", "bootstrap", "@mantine/", "semantic-ui-react", "@blueprintjs/", "primereact", "@fluentui/", "daisyui", "lucide-react", "react-icons", "@heroicons/", "@fortawesome/", "@tabler/icons-react"],
-      "reason": "Coditas UI components and icons come from Sunset UI; do not add another component kit or icon set."
+      "reason": "MockCompany UI components and icons come from Sunset UI; do not add another component kit or icon set."
     }
   ]
 }

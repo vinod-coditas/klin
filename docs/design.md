@@ -1,6 +1,6 @@
 # Design and decisions
 
-Status: 48-hour build for a judged demo. Judging order: shipped feature with passing tests, Coditas standards and
+Status: 48-hour build for a judged demo. Judging order: shipped feature with passing tests, MockCompany standards and
 full build process, autonomy, agent organisation, evals, codebase understanding, cost and time, run/monitor UI.
 
 ## Decisions (confirmed with the owner)
@@ -9,11 +9,11 @@ full build process, autonomy, agent organisation, evals, codebase understanding,
 - Sandbox: Docker container per task + git worktree. Docker Desktop on Windows is allowed.
 - Models: hosted open-weight API (OpenRouter-like, provider/model unknown until event day). Everything model-agnostic
   via `models.json` tiers (cheap / mid / strong); JSON rather than YAML to avoid a dependency. `factory doctor` smoke-tests tool calling on the chosen model.
-- Demo targets: a Coditas brownfield repo and a greenfield sample project. Stack not chosen yet.
+- Demo targets: a MockCompany brownfield repo and a greenfield sample project. Stack not chosen yet.
 - Kanban: Backlog.md (MIT, markdown files, local web board, CLI with --json). Backups: Cezar, Nimbalyst.
 - PR visual: Floorplan (MIT) if its unattended mode works with any model; fallback is a Mermaid diagram from the diff.
 - Review: SonarQube Community Build as a deterministic gate (single-branch only, no PR analysis, so scan the worktree
-  and diff issues against a baseline scan). LLM reviewer checks spec match and Coditas standards.
+  and diff issues against a baseline scan). LLM reviewer checks spec match and MockCompany standards.
 - HITL: doubts asked via CLI prompt. Gates scale with task size/risk. Stop after N failed retries, then escalate.
 - Repo understanding: internal context for agents only (`repo-profile`), low-confidence patterns go to the human.
 - Long term: ships as a plugin for OpenCode, Codex and Claude Code (see Portability).
@@ -110,7 +110,7 @@ Built but not exercised by a real run: run/monitor board (`factory ui`), adapter
   it does not stop an agent sending code to an allowlisted host, and the proxy does not inspect content.
 - Work happens on a copy, not a git worktree.
 - A rollback-copy bug (empty copies) existed in earlier commits and was fixed in `8a6306d`.
-- Standards in `standards/` are placeholders until Coditas provides the real ones.
+- Standards in `standards/` are placeholders until MockCompany provides the real ones.
 - Free-model quotas limit testing; cost figures are 0 for free models.
 
 ## Workflows added after the first design
@@ -134,11 +134,11 @@ Compared against AI-DLC v2.12 (5 phases, 33 stages); we kept our mechanical chec
 - Lessons (factory/lessons.ts): escalations, forbidden-file attempts, review findings and rejected hypotheses from past runs on a repo are stored and shown to later runs (last 10, no model involved).
 Not taken: Operations phase, market research, mob rituals, per-unit security and performance design stages (covered by standards plus the reviewer).
 
-## Coditas stack standards (Potato, Sunset UI)
-Given at kickoff as examples of project standards a factory should know and check on its own. Read from the docs while signed in (2026-12-11): Potato is an OAuth 2.0 / OIDC Authorization Code flow with PKCE (S256) at potato.coditas.org, @coditas.com accounts only; Sunset UI is @coditas-ai/sunset-ui from the private registry npm.therixai.com, a sealed library (no className, style, asChild or render), with its own ESLint rules and agent docs in the package.
-- Rules AUTH-1..7 and UI-1..10 in standards/coditas-stack.md (summarised in our own words; all Potato auth pages and Sunset rules.md read) reach the spec, plan, architecture, code and review steps.
+## MockCompany stack standards (Potato, Sunset UI)
+Given at kickoff as examples of project standards a factory should know and check on its own. Read from the docs while signed in (2026-12-11): Potato is an OAuth 2.0 / OIDC Authorization Code flow with PKCE (S256) at potato.MockCompany.org, @MockCompany.com accounts only; Sunset UI is @MockCompany-ai/sunset-ui from the private registry npm.therixai.com, a sealed library (no className, style, asChild or render), with its own ESLint rules and agent docs in the package.
+- Rules AUTH-1..7 and UI-1..10 in standards/MockCompany-stack.md (summarised in our own words; all Potato auth pages and Sunset rules.md read) reach the spec, plan, architecture, code and review steps.
 - Machine checks (factory/stack.ts, config standards/stack.json), run inside the review step as major/blocker findings so even an approving model reviewer cannot let them through and the coder is sent back: a change introduces a competing auth library or UI kit or icon set (import or package.json dependency; pre-existing ones are never blamed); a Sunset component gets className, style, asChild or render (except HoverCardTrigger, ContextMenuTrigger and InputGroupButton, which Sunset leaves open); a client secret is exposed through a NEXT_PUBLIC_, VITE_ or REACT_APP_ variable; a Potato authorization request lacks a PKCE code_challenge or a state.
-- The two docs sites are private to Coditas. The standards file is a short summary, not a copy; decide before publishing this repo whether even the summary may be public. The standards block adds about 5,000 characters (about 1,300 tokens) to each coding prompt.
+- The two docs sites are private to MockCompany. The standards file is a short summary, not a copy; decide before publishing this repo whether even the summary may be public. The standards block adds about 5,000 characters (about 1,300 tokens) to each coding prompt.
 - NOT checked, only prompted: SunsetProvider and the two stylesheets at the app entry, raw colours and arbitrary Tailwind values, controlled prop pairs, X-Potato-Origin, .npmrc contents. The package ships ESLint rules for several of these (sunset/require-provider, no-raw-color, controlled-pair); running them in the gate needs the package installed.
 - Limit: the sandbox has no route to the private registry (no npm.therixai.com in egress.json, tests run with no network), so generated Sunset code cannot be installed or rendered inside the sandbox; it is checked statically and by tests that do not import the library.
 
@@ -146,7 +146,7 @@ Given at kickoff as examples of project standards a factory should know and chec
 Each run works on a plain copy of the target folder, not a git worktree. A worktree needs a git repo, and its .git pointer lives outside the one folder the container mounts, which would force mounting more of the host. A copy works for any folder, keeps the container to one mount, and the verified result still lands as a branch via apply (never committed for you).
 
 ## Open items
-- Coditas standards and build process (to be provided).
+- MockCompany standards and build process (to be provided).
 - Event-day model/provider; demo stack and brownfield repo. Then: rerun the feature fixture, the fix eval and the router eval with the real model.
 - Code review agent (quality, security, task match) and per-agent rubric evals; the feature run above shows why.
 - Add the event-day provider host to `egress.json`; git worktree per task; harder fixtures (multi-file, flaky, misleading symptoms).
