@@ -19,6 +19,7 @@ Runs open-weight models. Full design and decisions: `docs/design.md`.
 - `npm run ask -- <repoDir> "question"` — read-only answer on a throwaway copy, with `path:line` evidence; saved as `.factory/runs/ask-*/answer.md`.
 - `npm run fix -- <dir>` / `npm run feature -- <dir> [--auto]` / `chore` / `new-project` (via `factory/cli.ts`) — run a workflow on a dir with `task.json`. `npm run eval` scores the fixtures; `npm run eval:review` scores the reviewer agent. Backlog: `backlog/*.json`, `cli.ts backlog add|list|run`. Brownfield: `cli.ts practices|kb <repo>`; `cli.ts resume <runDir>` continues a stopped run.
 - `egress.json` — the only hosts agents may reach (HTTPS, via proxy). Add the model provider host here. `npm run test:egress` needs Docker.
+- `FACTORY_SONAR=off` (PowerShell: `$env:FACTORY_SONAR="off"`) skips the Sonar gate in any run; `test:feature` sets it itself.
 - `npm run ui` — run/monitor board. `npm run lint-harness` / `npm run build-adapters` — check / regenerate `.opencode` and `.claude` (generated, never hand-edit).
 - `models.json` — the only place model names live (tiers, agent→tier, retry/step limits).
 

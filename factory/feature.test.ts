@@ -8,6 +8,8 @@ import { loadModels } from "./models.ts";
 import { runFix } from "./fixflow.ts";
 import { runChore, runFeature, runNewProject } from "./featureflow.ts";
 
+process.env.FACTORY_SONAR = "off"; // these tests check the orchestrator, not Sonar: skip the slow scan on every run
+
 // Scripted agents drive the real orchestrator (Docker test runs included) so we test its checks, not a model.
 const SRC = "evals/features/feature-1";
 const TASK = JSON.parse(await import("node:fs").then((f) => f.readFileSync(`${SRC}/task.json`, "utf8")));

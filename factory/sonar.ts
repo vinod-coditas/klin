@@ -16,7 +16,9 @@ export function loadCfg(): Cfg | undefined {
 
 const basic = (user: string, pass = "") => "Basic " + Buffer.from(`${user}:${pass}`).toString("base64");
 
+// FACTORY_SONAR=off skips the Sonar gate everywhere (results say `sonar: skipped`): for fast local and test runs.
 export async function sonarUp(): Promise<boolean> {
+  if (process.env.FACTORY_SONAR === "off") return false;
   try {
     const r = await fetch(`${BASE}/api/system/status`, { signal: AbortSignal.timeout(5000) });
     return ((await r.json()) as { status: string }).status === "UP";
