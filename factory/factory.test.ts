@@ -837,3 +837,17 @@ test("app detection: package manager, install, start script and port come from t
   const f = ops({}); prepareApp({ title: "t" }, repo(), { resuming: true, ops: f.ops, log: () => {} }); assert.deepEqual(f.calls, []); // resume: nothing is redone
   const g = ops({}); prepareApp({ title: "t" }, mk({ "package.json": pj({ scripts: { test: "x" } }) }), { resuming: false, ops: g.ops, log: () => {} }); assert.deepEqual(g.calls, []); // a library: no install, no start, no scout call
 });
+
+test("model key preflight: a missing or blank key is reported with shell-specific instructions before any work starts", async () => {
+  const { missingKeys, missingKeysMessage } = await import("./models.ts");
+  const was = process.env.FACTORY_LLM_API_KEY;
+  try {
+    delete process.env.FACTORY_LLM_API_KEY;
+    const m = missingKeys();
+    assert.deepEqual(m.map((k) => k.env), ["FACTORY_LLM_API_KEY"]);
+    const msg = missingKeysMessage(m);
+    assert.match(msg, /PowerShell:\s+\$env:FACTORY_LLM_API_KEY/); assert.match(msg, /cmd\.exe:\s+set FACTORY_LLM_API_KEY=/); assert.match(msg, /SAME window/);
+    process.env.FACTORY_LLM_API_KEY = "   "; assert.equal(missingKeys().length, 1); // blank counts as missing
+    process.env.FACTORY_LLM_API_KEY = "llm_x"; assert.deepEqual(missingKeys(), []);
+  } finally { if (was === undefined) delete process.env.FACTORY_LLM_API_KEY; else process.env.FACTORY_LLM_API_KEY = was; }
+});

@@ -36,7 +36,16 @@ export function validateRemote(url: string, allowLocal = false): string | undefi
 }
 
 const AUTH_HINT = /Authentication failed|could not read Username|Permission denied|Repository not found|terminal prompts disabled|Invalid username or token|403|401/i;
-const hint = (err: string) => (AUTH_HINT.test(err) ? " (private repository? sign in with your git credential manager, set FACTORY_GIT_TOKEN, or use an ssh URL with a key loaded in ssh-agent)" : "");
+// Says WHICH credential was used, because that is what the person has to fix. The token's value is never shown.
+export function authHint(err: string, remote?: string): string {
+  if (!AUTH_HINT.test(err)) return "";
+  if (remote && !remote.startsWith("https://")) return " (ssh: check that your key is loaded in ssh-agent and that its account has access to this repository)";
+  if (process.env.FACTORY_GIT_TOKEN) {
+    return " (FACTORY_GIT_TOKEN is set, so ONLY that token was sent: it must belong to an account that can access this repository; a fine-grained token needs this repository selected with Contents: Read and write. Remove the variable to use your stored git sign-in instead)";
+  }
+  return " (FACTORY_GIT_TOKEN is not set, so the stored git credential for this host was used: it may belong to an account without access to this repository. Sign in with the right account, or set FACTORY_GIT_TOKEN)";
+}
+const hint = authHint;
 
 // The token (if any) is sent only to the remote's own host, and through the child's environment, never on a command line.
 function env(remote?: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -61,7 +70,7 @@ function run(args: string[], o: { cwd?: string; remote?: string; env?: Record<st
   return { code: r.status ?? 1, out: (r.stdout ?? "").trim(), err: redact((r.stderr ?? "").trim()) };
 }
 const last = (s: string) => s.split("\n").filter(Boolean).slice(-3).join(" ");
-const must = (r: Out, what: string): string => { if (r.code) throw new GitError(`${what}: ${last(r.err)}${hint(r.err)}`.trim()); return r.out; };
+const must = (r: Out, what: string, remote?: string): string => { if (r.code) throw new GitError(`${what}: ${last(r.err)}${hint(r.err, remote)}`.trim()); return r.out; };
 
 // Commands against the run's repo: git dir outside the work copy, hooks off (repo hooks would run unreviewed code on the host), never signed.
 const noHooks = (repo: Pick<Repo, "runDir">) => resolve(repo.runDir, "no-hooks");
@@ -77,13 +86,13 @@ export function cloneRepo(url: string, destRoot = "git-repos", o: { allowLocal?:
   if (existsSync(resolve(dir, ".git"))) {
     const cur = run(["remote", "get-url", "origin"], { cwd: dir }).out;
     if (cur !== url) throw new GitError(`${dir} already holds a clone of ${redact(cur) || "something else"}; pick another folder or remove it`);
-    must(run(["pull", "--ff-only"], { cwd: dir, remote: url }), `could not update ${dir}`);
+    must(run(["pull", "--ff-only"], { cwd: dir, remote: url }), `could not update ${dir}`, url);
     return { dir, action: "updated" };
   }
   if (existsSync(dir) && readdirSync(dir).length) throw new GitError(`${dir} exists and is not a git clone`);
   mkdirSync(destRoot, { recursive: true });
   const args = [...(o.allowLocal ? ["-c", "protocol.file.allow=always"] : []), "clone", "--", url, dir];
-  try { must(run(args, { remote: url, env: o.allowLocal ? {} : { GIT_ALLOW_PROTOCOL: "https:ssh" } }), "clone failed"); }
+  try { must(run(args, { remote: url, env: o.allowLocal ? {} : { GIT_ALLOW_PROTOCOL: "https:ssh" } }), "clone failed", url); }
   catch (e) { rmSync(dir, { recursive: true, force: true }); throw e; } // never leave a half clone that a later call would mistake for a real one
   return { dir, action: "cloned" };
 }
@@ -139,7 +148,7 @@ export async function pushWithApproval(repo: Repo, auto: boolean): Promise<{ pus
   const b = repo.branch;
   const f = G(repo, ["fetch", "origin", b], { remote });
   const missing = /couldn't find remote ref/.test(f.err);
-  if (f.code && !missing) return { stop: `cannot reach origin: ${last(f.err)}${hint(f.err)}` };
+  if (f.code && !missing) return { stop: `cannot reach origin: ${last(f.err)}${hint(f.err, remote)}` };
   const known = !missing && G(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${b}`]).code === 0;
   if (known && G(repo, ["merge-base", "--is-ancestor", `origin/${b}`, "HEAD"]).code !== 0) {
     return { stop: `origin/${b} has commits this run does not include, so nothing was pushed (no force push). Update the source repo (git pull) and rerun, or merge by hand` };
@@ -153,7 +162,7 @@ export async function pushWithApproval(repo: Repo, auto: boolean): Promise<{ pus
       : g.quit ? "push stopped by the operator; push later with `factory push <runDir>`" : `push declined: ${g.feedback}` };
   }
   const p = G(repo, ["push", "origin", `HEAD:refs/heads/${b}`], { remote });
-  if (p.code) return { stop: `push failed: ${last(p.err)}${hint(p.err)}` };
+  if (p.code) return { stop: `push failed: ${last(p.err)}${hint(p.err, remote)}` };
   return { pushed: { branch: b, sha: must(G(repo, ["rev-parse", "--short", "HEAD"]), "git rev-parse"), commits: log.split("\n").length } };
 }
 

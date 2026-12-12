@@ -5,6 +5,12 @@ const gitFlags = (): { commit?: boolean; push?: boolean; branch?: string } | und
   const branch = process.argv.find((a) => a.startsWith("--branch="))?.slice(9);
   return commit ? { commit, push, branch } : undefined;
 };
+// Commands that call the model need its key now, not after a clone and an install.
+if (["run", "fix", "feature", "chore", "new-project", "ask", "resume"].includes(cmd ?? "") || (cmd === "backlog" && arg === "run")) {
+  const { missingKeys, missingKeysMessage } = await import("./models.ts");
+  const miss = missingKeys();
+  if (miss.length) { console.error(missingKeysMessage(miss)); process.exit(2); }
+}
 if (cmd === "doctor") process.exit((await import("./doctor.ts")).runDoctor(process.argv.includes("--models")));
 if (cmd === "baseline" && arg) {
   const { baseline } = await import("./tests.ts");

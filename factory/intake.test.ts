@@ -107,3 +107,18 @@ test("run: a new project needs no repo and is never pushed", async () => {
   assert.deepEqual(f.calls.flow[0].o.git, { commit: true, push: false, branch: undefined });
   assert.match((await runRequest("Build a new todo list app", { auto: true, push: true }, fake().deps)).reason!, /no remote to push to/);
 });
+
+test("git auth errors say which credential was used (no git is run; the token value is never shown)", async () => {
+  const { authHint } = await import("./gitops.ts");
+  const err = "remote: Write access to repository not granted. fatal: unable to access 'https://github.com/o/r/': The requested URL returned error: 403";
+  const was = process.env.FACTORY_GIT_TOKEN;
+  try {
+    delete process.env.FACTORY_GIT_TOKEN;
+    assert.match(authHint(err, "https://github.com/o/r"), /FACTORY_GIT_TOKEN is not set.*stored git credential.*without access/);
+    process.env.FACTORY_GIT_TOKEN = "ghp_secretvalue123456";
+    const h = authHint(err, "https://github.com/o/r");
+    assert.match(h, /FACTORY_GIT_TOKEN is set, so ONLY that token was sent.*Contents: Read and write/); assert.doesNotMatch(h, /secretvalue/);
+    assert.match(authHint("Permission denied (publickey).", "git@github.com:o/r.git"), /ssh-agent/);
+    assert.equal(authHint("some unrelated failure", "https://github.com/o/r"), "");
+  } finally { if (was === undefined) delete process.env.FACTORY_GIT_TOKEN; else process.env.FACTORY_GIT_TOKEN = was; }
+});

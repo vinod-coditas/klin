@@ -17,6 +17,17 @@ export const activeProviders = (): Record<string, Provider> => active?.providers
 export const activeTimeoutMs = (): number => (active?.limits.agentTimeoutSec ?? 1200) * 1000; // slow shared GPUs: ~12 tokens/s needs minutes per step
 export const providerKeyNames = (): string[] => Object.values(activeProviders()).map((p) => p.apiKeyEnv);
 
+// Provider keys that are not set in this shell. Checked before any work starts, so a missing key stops the run at once instead of after a clone.
+export function missingKeys(): { provider: string; env: string; baseURL: string }[] {
+  loadModels();
+  return Object.entries(activeProviders()).filter(([, p]) => !process.env[p.apiKeyEnv]?.trim()).map(([provider, p]) => ({ provider, env: p.apiKeyEnv, baseURL: p.baseURL }));
+}
+export function missingKeysMessage(m: { provider: string; env: string; baseURL: string }[]): string {
+  return m.map((k) => `The model key is not set: ${k.env} (provider ${k.provider}, ${k.baseURL}).`).join("\n") +
+    `\n  PowerShell:  $env:${m[0].env} = "llm_..."\n  cmd.exe:     set ${m[0].env}=llm_...   (no quotes)\n` +
+    "Set it in the SAME window you run factory from: a variable set in another window, or in PowerShell while you are in cmd, does not carry over.";
+}
+
 // Inline OpenCode config (OPENCODE_CONFIG_CONTENT) declaring the custom providers. Holds no secret: apiKey is the literal text {env:NAME}.
 export function opencodeConfig(providers: Record<string, Provider> = activeProviders()): string | undefined {
   const names = Object.keys(providers);
