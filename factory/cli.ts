@@ -1,7 +1,8 @@
+import { autoPushOn } from "./gitops.ts";
 const [cmd, arg] = process.argv.slice(2);
 // --commit: the factory commits each finished unit (and the fix) in the run's repo, as itself. --push: also push to origin (asks first; --auto skips the question). --branch=<name>: target branch, default the repo's current one.
 const gitFlags = (): { commit?: boolean; push?: boolean; branch?: string } | undefined => {
-  const push = process.argv.includes("--push"), commit = push || process.argv.includes("--commit");
+  const push = process.argv.includes("--push") || (cmd !== "new-project" && autoPushOn()), commit = push || process.argv.includes("--commit");
   const branch = process.argv.find((a) => a.startsWith("--branch="))?.slice(9);
   return commit ? { commit, push, branch } : undefined;
 };
@@ -31,7 +32,7 @@ if (cmd === "run") { // free text in, verified change out: "Fix X in https://git
   const text = file ? fs.readFileSync(file, "utf8") : process.argv.slice(3).filter((a) => !a.startsWith("--")).join(" ");
   const { runRequest, isDone } = await import("./intake.ts");
   const g = await import("./gitops.ts"), ff = await import("./featureflow.ts"), fx = await import("./fixflow.ts");
-  const out = await runRequest(text, { auto: process.argv.includes("--auto"), push: process.argv.includes("--push"), branch: process.argv.find((a) => a.startsWith("--branch="))?.slice(9) }, {
+  const out = await runRequest(text, { auto: process.argv.includes("--auto"), push: process.argv.includes("--push") || autoPushOn(), explicitPush: process.argv.includes("--push"), branch: process.argv.find((a) => a.startsWith("--branch="))?.slice(9) }, {
     clone: (u) => g.cloneRepo(u),
     flows: {
       fix: (o) => fx.runFix({ src: o.src, task: o.task, auto: o.auto, git: o.git }),
@@ -220,5 +221,5 @@ if (cmd === "eval") {
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
-console.error("usage: factory <doctor | run <problem + repo url> [--auto] [--push] [--branch=<b>] | log <runDir> [--detail] | clone <url> [--into=<dir>] | push <runDir> | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
+console.error("usage: factory <doctor | run <problem + repo url> [--auto] [--push|--no-push] [--branch=<b>] | log <runDir> [--detail] | clone <url> [--into=<dir>] | push <runDir> | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
 process.exit(2);

@@ -122,3 +122,17 @@ test("git auth errors say which credential was used (no git is run; the token va
     assert.equal(authHint("some unrelated failure", "https://github.com/o/r"), "");
   } finally { if (was === undefined) delete process.env.FACTORY_GIT_TOKEN; else process.env.FACTORY_GIT_TOKEN = was; }
 });
+
+test("auto push: switched on by FACTORY_AUTO_PUSH (off with --no-push); a new project never pushes, even when push is implied", async () => {
+  const { autoPushOn } = await import("./gitops.ts");
+  const was = process.env.FACTORY_AUTO_PUSH;
+  try {
+    delete process.env.FACTORY_AUTO_PUSH; assert.equal(autoPushOn(), false);
+    process.env.FACTORY_AUTO_PUSH = "1"; assert.equal(autoPushOn(), true);
+    process.env.FACTORY_AUTO_PUSH = "no"; assert.equal(autoPushOn(), false);
+  } finally { if (was === undefined) delete process.env.FACTORY_AUTO_PUSH; else process.env.FACTORY_AUTO_PUSH = was; }
+  const f = fake();
+  const out = await runRequest("Build a new todo list app with a small API and a page to add and complete items", { auto: true, push: true, explicitPush: false }, f.deps); // implied by the environment, not asked for
+  assert.equal(out.kind, "new-project"); assert.equal(f.calls.flow[0].o.git.push, false);
+  assert.match((await runRequest("Build a new todo list app", { auto: true, push: true, explicitPush: true }, fake().deps)).reason!, /no remote to push to/); // asked for explicitly: still refused
+});

@@ -141,6 +141,9 @@ export function commitAll(repo: Repo, message: string): string | undefined {
   return must(G(repo, ["rev-parse", "--short", "HEAD"]), "git rev-parse");
 }
 
+// FACTORY_AUTO_PUSH=1: a verified run pushes by itself, with no question (the other safety rules stay). `--no-push` on the command line switches it off for one run.
+export const autoPushOn = (): boolean => /^(1|true|yes|on)$/i.test(process.env.FACTORY_AUTO_PUSH ?? "") && !process.argv.includes("--no-push");
+
 // Fast-forward only, never forced, and only after a human approved exactly what will be pushed (--auto skips the question, not the checks).
 export async function pushWithApproval(repo: Repo, auto: boolean): Promise<{ pushed?: Shipped["pushed"]; stop?: string }> {
   const remote = G(repo, ["remote", "get-url", "origin"]).out;
@@ -156,7 +159,7 @@ export async function pushWithApproval(repo: Repo, auto: boolean): Promise<{ pus
   const log = G(repo, ["log", "--format=%h %s (%an)", known ? `origin/${b}..HEAD` : "HEAD"]).out;
   if (!log) return {}; // nothing new
   const stat = G(repo, ["diff", "--stat", known ? `origin/${b}` : "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "HEAD"]).out;
-  const g = await approve(auto, "push", `Push to ${redact(remote)}, branch ${b}\n\n${log}\n\n${stat}`);
+  const g = await approve(auto || autoPushOn(), "push", `Push to ${redact(remote)}, branch ${b}\n\n${log}\n\n${stat}`);
   if (!g.approved) {
     return { stop: g.mode === "unavailable" ? "pushing needs approval and no human is available (use --auto with --push to push unattended)"
       : g.quit ? "push stopped by the operator; push later with `factory push <runDir>`" : `push declined: ${g.feedback}` };

@@ -78,7 +78,7 @@ const stop = (reason: string, extra: Partial<Outcome> = {}): Outcome => ({ statu
 const DONE = (s: string) => s === "done" || s === "fixed";
 export const isDone = (o: Outcome): boolean => DONE(o.status);
 
-export async function runRequest(text: string, o: { auto: boolean; push: boolean; branch?: string }, d: Deps): Promise<Outcome> {
+export async function runRequest(text: string, o: { auto: boolean; push: boolean; explicitPush?: boolean; branch?: string }, d: Deps): Promise<Outcome> {
   text = text.trim();
   if (!text) return stop("no problem statement given");
   if (text.length > MAX_TEXT) return stop(`the request is too long (${text.length} characters, limit ${MAX_TEXT}); put the details in the repo and keep the request short`);
@@ -104,7 +104,7 @@ export async function runRequest(text: string, o: { auto: boolean; push: boolean
   }
   const task: Task = { title, body, source: { text } };
   if (kind === "new-project") { // nothing to clone; a new project is committed locally (it has no remote to push to)
-    if (o.push) return stop("a new project has no remote to push to: run without --push, then push the project folder yourself", { kind });
+    if (o.explicitPush ?? o.push) return stop("a new project has no remote to push to: run without --push, then push the project folder yourself", { kind });
     const r = await d.flows[kind]({ src: "", task, auto: o.auto, git: { commit: true, push: false, branch: o.branch } });
     return { ...r, kind };
   }
@@ -122,7 +122,7 @@ export async function runRequest(text: string, o: { auto: boolean; push: boolean
     const a = await askLine(o.auto, "Which repository (https://host/org/repo or git@host:org/repo)? Type 'new' to start a new project instead.");
     if (!a.text) return stop("the request names no repository, and there is no one to ask (include the repo URL, or say it is a new project)");
     if (/^new$/i.test(a.text)) {
-      if (o.push) return stop("a new project has no remote to push to: run without --push", { kind: "new-project" });
+      if (o.explicitPush ?? o.push) return stop("a new project has no remote to push to: run without --push", { kind: "new-project" });
       const r = await d.flows["new-project"]({ src: "", task: { ...task, source: { text } }, auto: o.auto, git: { commit: true, push: false, branch: o.branch } });
       return { ...r, kind: "new-project" };
     }
