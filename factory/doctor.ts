@@ -57,7 +57,7 @@ export function doctor(opts: { models: boolean }): Check[] {
     tiers = [...new Set(Object.values(m.tiers))];
     checks.push({ name: "models.json", ok: !v.errors.length, detail: v.errors.length ? v.errors.join("; ") : `${tiers.length} distinct model(s)` });
     for (const [id, p] of Object.entries(m.providers ?? {})) { // the key is never printed, only whether it is set
-      checks.push({ name: `provider ${id}`, ok: !!process.env[p.apiKeyEnv], detail: process.env[p.apiKeyEnv] ? `${p.baseURL}, key in ${p.apiKeyEnv} (set)` : `environment variable ${p.apiKeyEnv} is not set (PowerShell: $env:${p.apiKeyEnv} = "llm_...")` });
+      checks.push({ name: `provider ${id}`, ok: !!process.env[p.apiKeyEnv], detail: process.env[p.apiKeyEnv] ? `${p.baseURL}, key in ${p.apiKeyEnv} (set)` : `environment variable ${p.apiKeyEnv} is not set (PowerShell: $env:${p.apiKeyEnv} = "sk-or-...")` });
     }
     for (const w of v.warnings) checks.push({ name: "models.json", ok: true, warn: true, detail: w });
   } catch (e) { checks.push({ name: "models.json", ok: false, detail: (e as Error).message }); }

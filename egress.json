@@ -1,7 +1,7 @@
 {
   "_note": "Hosts agent containers may reach over HTTPS (port 443): the model provider and the package registries (dependency install). A leading dot also matches subdomains.",
   "allow": [
-    "tokens.therixai.com",
+    "openrouter.ai",
     "registry.npmjs.org",
     "registry.yarnpkg.com"
   ]

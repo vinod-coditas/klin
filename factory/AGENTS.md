@@ -12,6 +12,7 @@ Loaded when working inside `factory/`. The root `AGENTS.md` stays short and poin
 
 ## Progress while a run works
 - Every container prints `> <what it does> (container factory-<step>-<id>)` on stderr when it starts, a "still running (Nm SSs)" line every 30 s (`FACTORY_HEARTBEAT_SEC`), and `ok|x <step> (Ns)` when it ends. `FACTORY_QUIET=1` silences it; stdout stays the JSON result. Containers are named after their step and labelled `factory.step`, so `docker ps` is readable and `docker logs -f <name>` follows one live. A container that hits its time limit is removed.
+- A model call that gets no answer is retried: steps that only read and write a short document (spec, architecture, plan, chore/change plan, app probe, hypothesize) stop waiting after `limits.shortStepTimeoutSec` (300 s) in `models.json`, coding steps after `agentTimeoutSec` (1200 s). A timeout, like a 502/503/429, is tried up to 3 times (`FACTORY_LLM_RETRY_WAIT_MS` between, default 15 s) with a `! the model gave no answer within Ns; trying again` line, then the run stops with a plain reason. A stalled call shows as a heartbeat with no change in `docker stats` network traffic.
 - `factory watch <runDir>` (second terminal) prints every audit event as it happens, until the run writes result.json.
 
 ## Dependencies, tests and the database (read from the repo, nothing to configure)

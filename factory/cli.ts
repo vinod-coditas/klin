@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { autoPushOn } from "./gitops.ts";
-// Secrets and settings (FACTORY_LLM_API_KEY, FACTORY_GIT_TOKEN, FACTORY_REPORT_URL, FACTORY_REPORT_TOKEN, ...) may live in a .env file at the factory root.
+// Secrets and settings (OPENROUTER_API_KEY, FACTORY_GIT_TOKEN, FACTORY_REPORT_URL, FACTORY_REPORT_TOKEN, ...) may live in a .env file at the factory root.
 // It is gitignored, and a variable already set in the shell wins over the file.
 try { process.loadEnvFile(new URL("../.env", import.meta.url)); } catch { /* no .env file: the shell environment is used */ }
 const [cmd, arg] = process.argv.slice(2);

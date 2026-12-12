@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dockerRun } from "./sandbox.ts";
-import { activeTimeoutMs, opencodeConfig } from "./models.ts";
+import { dockerRun, progress } from "./sandbox.ts";
+import { opencodeConfig, stepTimeoutMs } from "./models.ts";
 import type { RunResult } from "./sandbox.ts";
 
 import { standardsFor } from "./standards.ts";
@@ -61,6 +61,18 @@ export const setAgentRunner = (f: typeof override): void => { override = f; };
 export const isTransient = (text: string): boolean => !/\b(401|403|404)\b/.test(text) && /\b(429|50[0-4])\b|overload|unavailable|temporar|rate.?limit|ECONN|socket|timed? ?out|fetch failed/i.test(text);
 const sleep = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
+// What to do after one model call. A call that gets no answer within its limit is a queued or stalled request (the shared GPUs), the same kind of hiccup as a 503:
+// worth another try. Only for calls on the default limit: a caller that set its own short limit (classify, doctor) wants a fast answer, not three tries.
+export function afterAttempt(r: { timedOut: boolean; code: number; stderr: string; providerError?: string }, attempt: number, defaultLimit: boolean, secs: number): { retry: boolean; why?: string; providerError?: string } {
+  if (r.timedOut && !r.providerError) {
+    const msg = `the model gave no answer within ${secs}s`;
+    return attempt < 3 && defaultLimit ? { retry: true, why: msg } : { retry: false, providerError: `${msg} (${attempt} attempt${attempt > 1 ? "s" : ""}); the model server may be busy or stalled` };
+  }
+  const err = r.providerError ?? (r.code ? r.stderr : "");
+  if (attempt >= 3 || !err || !isTransient(err)) return { retry: false };
+  return { retry: true, why: `the model returned a temporary error (${err.replace(/\s+/g, " ").slice(0, 80)})` };
+}
+
 export function runAgent(o: AgentCall): AgentOut {
   if (override) return override(o);
   const cfg = opencodeConfig();
@@ -70,12 +82,13 @@ export function runAgent(o: AgentCall): AgentOut {
       dir: o.dir, label: `agent ${o.phase}`,
       env: { FACTORY_PHASE: o.phase, ...(cfg ? { OPENCODE_CONFIG_CONTENT: cfg, OPENCODE_DISABLE_MODELS_FETCH: "true" } : {}) }, // custom provider; the key itself goes in by name (see sandbox.ts)
       network: "proxy", // the model API is the only thing an agent may reach, via the allowlist proxy
-      timeoutMs: o.timeoutMs ?? activeTimeoutMs(),
+      timeoutMs: o.timeoutMs ?? stepTimeoutMs(o.phase),
       args: ["run", "--standalone", "--auto", "--format", "json", "--model", o.model, o.prompt],
     });
     const out = { ...r, ...parseRun(r.stdout) };
-    const err = out.providerError ?? (r.code ? r.stderr : "");
-    if (attempt >= 3 || !err || !isTransient(err)) return out;
+    const v = afterAttempt({ timedOut: !!r.timedOut, code: r.code, stderr: r.stderr, providerError: out.providerError }, attempt, o.timeoutMs === undefined, Math.round((o.timeoutMs ?? stepTimeoutMs(o.phase)) / 1000));
+    if (!v.retry) { if (v.providerError) out.providerError = v.providerError; return out; }
+    progress(`! ${v.why}; trying again in ${Math.round(wait / 1000)}s (attempt ${attempt + 1} of 3)`);
     sleep(wait); // the other GPU picks the retry up
   }
 }
