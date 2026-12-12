@@ -3,7 +3,8 @@ import { logsRoot } from "./logs.ts";
 import { basename, resolve } from "node:path";
 import { route } from "./router.ts";
 import { routerGate } from "./gate.ts";
-import { ALL, checkGate, describeFailed, projectChecks, runChecks, runInstall, validChecks } from "./checks.ts";
+import { ALL, checkGate, describeFailed, projectChecks, runChecks, validChecks } from "./checks.ts";
+import { prepareApp, realOps } from "./appdetect.ts";
 import { GitError, prepareRepo, shipRun } from "./gitops.ts";
 import type { GitOpts, Repo, Shipped } from "./gitops.ts";
 import type { Task } from "./router.ts";
@@ -87,12 +88,9 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
 
   // Project checks (type check, lint, build, start): installed once, recorded before any change, so only what the fix breaks is blamed on it.
   if (opts.task.checks !== undefined && !validChecks(opts.task.checks)) return finish(c, "needs-human", 'task.json "checks" must look like {"install"?, "typecheck"?, "lint"?, "build"?: "<command>", "run"?: {"command", "url": "http://localhost:<port>"}}');
+  const pa = prepareApp(opts.task, c.work, { resuming: false, ops: realOps(c, vars.profile), log: (e) => audit(c, e) }); // install + find out how to start it, before any baseline
+  if (pa.error) return finish(c, "needs-human", pa.error);
   const pc = projectChecks(c.work, opts.task);
-  if (pc.install) {
-    const inst = runInstall(c.work, pc.install);
-    audit(c, { step: "install", command: pc.install, ok: inst.ok, output: inst.ok ? undefined : inst.output });
-    if (!inst.ok) return finish(c, "needs-human", `dependency install failed (\`${pc.install}\`; the registry host must be in egress.json): ${inst.output.slice(-300)}`);
-  }
   const baseChecks = runChecks(c.work, pc, ALL);
   audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), results: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) });
 

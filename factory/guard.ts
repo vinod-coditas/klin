@@ -23,6 +23,7 @@ const EDIT_RULES: Record<string, (p: string) => boolean> = {
   plan: (p) => p.startsWith(".factory/"),
   "chore-plan": (p) => p.startsWith(".factory/"),
   "change-plan": (p) => p.startsWith(".factory/"),
+  "app-probe": (p) => p === ".factory/app.json",
   chore: (p) => !p.startsWith("test/"),
   architecture: (p) => p.startsWith(".factory/"),
   "e2e-test": (p) => p.startsWith("test/"),

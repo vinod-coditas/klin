@@ -16,8 +16,9 @@ import type { Change } from "./inbox.ts";
 import { deltaUnits, describeChange, rollbackTo, validChangePlan } from "./change.ts";
 import type { ChangePlan } from "./change.ts";
 import { reviewGate, routerGate } from "./gate.ts";
-import { ALL, checkGate, describeFailed, FAST, projectChecks, runChecks, runInstall, validChecks } from "./checks.ts";
+import { ALL, checkGate, describeFailed, FAST, projectChecks, runChecks, validChecks } from "./checks.ts";
 import type { CheckName, CheckResult } from "./checks.ts";
+import { prepareApp, realOps } from "./appdetect.ts";
 import { registerUi, UI_CONFIG, UI_ERROR, UI_SPECS, validUi, writeUiConfig } from "./uitest.ts";
 import { commitAll, GitError, prepareRepo, shipRun } from "./gitops.ts";
 import type { GitOpts, Repo, Shipped } from "./gitops.ts";
@@ -137,7 +138,6 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
   // Browser tests: the task says how to start the app; the config is written (and re-written before every orchestrator test run) from that alone.
   if (task.ui !== undefined && !validUi(task.ui)) return finish(c, "needs-human", 'task.json "ui" must be {"command": "<start the app>", "url": "http://localhost:<port>"}');
   if (task.checks !== undefined && !validChecks(task.checks)) return finish(c, "needs-human", 'task.json "checks" must look like {"install"?, "typecheck"?, "lint"?, "build"?: "<command>", "run"?: {"command", "url": "http://localhost:<port>"}}');
-  if (task.ui) { registerUi(c.work, task.ui); writeUiConfig(c.work, task.ui); audit(c, { step: "ui", command: task.ui.command, url: task.ui.url }); }
   const overBy = (): string | undefined => overBudget(c) ? `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})` : undefined;
   const revise = (what: string, fb: string) => `\n\nThe reviewer did not approve your previous ${what}. Revise it to address this feedback and write the file again:\n${fb}\n`;
   try {
@@ -166,6 +166,14 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       return r;
     };
     const vars = { title: task.title, body: task.body ?? "", profile: knowledge(c.work) };
+    // The factory works out how to install and start the project itself (see appdetect.ts); explicit task.json / factory.json settings win.
+    // Before the baseline: the project's own tests need its dependencies.
+    if (kind !== "new-project") {
+      const pa = prepareApp(task, c.work, { resuming, ops: realOps(c, vars.profile), log: (e) => audit(c, e) });
+      if (pa.error) return finish(c, "needs-human", pa.error);
+      if (!resuming) writeMeta(runDir, { kind, src: resolve(src), task, git: opts.git }); // the detected start command is part of the run's record
+    }
+    if (task.ui) { registerUi(c.work, task.ui); writeUiConfig(c.work, task.ui); audit(c, { step: "ui", command: task.ui.command, url: task.ui.url }); }
     // On resume the baseline comes from the file saved at the start of the run: the working copy has changed since.
     const baseFile = resolve(runDir, "baseline.json");
     const saved = resuming ? readJson<Snapshot>(baseFile) : undefined;
@@ -182,11 +190,6 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     const pc = projectChecks(c.work, task);
     const strictChecks = kind === "new-project"; // a new project has no earlier state to excuse a failing check
     const checksFile = resolve(runDir, "checks-baseline.json");
-    if (pc.install && !resuming) {
-      const inst = runInstall(c.work, pc.install);
-      audit(c, { step: "install", command: pc.install, ok: inst.ok, output: inst.ok ? undefined : inst.output });
-      if (!inst.ok) return finish(c, "needs-human", `dependency install failed (\`${pc.install}\`; the registry host must be in egress.json): ${inst.output.slice(-300)}`);
-    }
     const baseChecks: CheckResult[] = resuming ? (readJson<CheckResult[]>(checksFile) ?? []) : strictChecks ? [] : runChecks(c.work, pc, ALL);
     if (!resuming) { writeFileSync(checksFile, JSON.stringify(baseChecks, null, 2)); audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), results: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) }); }
     // Runs the given checks; returns what to tell the coder (or the human) when one that passed before now fails.
@@ -488,7 +491,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
 
     // One unit: tests first (must fail), then code (must pass). Returns the reason to escalate, or undefined when the unit is done.
     const runUnit = (u: Unit): string | undefined => {
-      if (u.ui && !task.ui) return `unit ${u.id} needs a browser test, but task.json has no "ui": {"command", "url"} saying how to start the app`;
+      if (u.ui && !task.ui) return `unit ${u.id} needs a browser test, but the factory could not find a way to start the app in the sandbox (see the app-detect step in the audit log; or set "ui" in task.json / factory.json)`;
       const uiHint = u.ui && task.ui ? `
 This unit is behaviour a user sees in a browser. Prove it with a real-browser Playwright spec at \`${UI_SPECS}/${u.id}.spec.ts\` (import { test, expect } from "@playwright/test"). The app is started for you (\`${task.ui.command}\`) and the baseURL is ${task.ui.url}, so use relative URLs like page.goto("/"). Assert on what a user sees, with role and text locators, not CSS internals. Run it with \`playwright test --config ${UI_CONFIG}\` (headless Chromium, no network). Add a node test in \`${u.testFile}\` only for pure logic.
 ` : "";

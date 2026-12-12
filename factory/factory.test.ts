@@ -789,3 +789,51 @@ test("egress proxy: a client that resets the connection after a denied CONNECT d
     assert.match(reply, /403/);
   } finally { process.off("uncaughtException", onErr); srv.close(); }
 });
+
+test("app detection: package manager, install, start script and port come from the repo; only an app seen answering becomes task.ui", async () => {
+  const { detectApp, prepareApp } = await import("./appdetect.ts");
+  const mk = (files: Record<string, string>) => { const d = mkdtempSync(join(tmpdir(), "app-")); for (const [f, b] of Object.entries(files)) writeFileSync(join(d, f), b); return d; };
+  const pj = (o: object) => JSON.stringify(o);
+  const vite = detectApp(mk({ "package.json": pj({ scripts: { dev: "vite", build: "vite build" }, devDependencies: { vite: "^5" } }), "package-lock.json": "{}" }));
+  assert.deepEqual([vite.install, vite.ui], ["npm ci", { command: "npm run dev", url: "http://localhost:5173" }]);
+  const pnpm = detectApp(mk({ "package.json": pj({ scripts: { dev: "next dev -p 4100" }, dependencies: { next: "14" } }), "pnpm-lock.yaml": "" }));
+  assert.match(pnpm.install!, /corepack pnpm install --frozen-lockfile/); assert.match(pnpm.ui!.command, /corepack pnpm run dev/); assert.equal(pnpm.ui!.url, "http://localhost:4100"); // port read from the script
+  const api = detectApp(mk({ "package.json": pj({ scripts: { start: "node server.js", dev: "nodemon server.js" }, dependencies: { express: "4" } }) }));
+  assert.deepEqual([api.install, api.ui!.command, api.ui!.url], ["npm install", "npm run start", "http://localhost:3000"]); // express: start, not the nodemon dev script
+  const installed = mk({ "package.json": pj({ scripts: { start: "node s.js" }, dependencies: { express: "4" } }) }); mkdirSync(join(installed, "node_modules"));
+  assert.equal(detectApp(installed).install, undefined); // already installed: nothing to do
+  const lib = detectApp(mk({ "package.json": pj({ scripts: { test: "x" }, dependencies: { lodash: "4" } }) }));
+  assert.equal(lib.ui, undefined); assert.equal(lib.hasScript, undefined); assert.match(lib.notes.join(), /no dev\/start script/);
+  assert.match(detectApp(mk({})).notes[0], /no package.json/);
+  assert.match(detectApp(mk({ "package.json": pj({ scripts: { dev: "node x.js" } }) })).notes.join(), /monorepo|no port/);
+
+  // orchestration with fake sandbox operations
+  const ops = (o: { installOk?: boolean; startOk?: (u: string) => boolean; probe?: { command: string; url: string } }) => {
+    const calls: string[] = [];
+    return { calls, ops: {
+      install: (c: string) => { calls.push(`install:${c}`); return { ok: o.installOk !== false, output: "boom" }; },
+      start: (u: { url: string }) => { calls.push(`start:${u.url}`); return { ok: o.startOk ? o.startOk(u.url) : true, output: "no answer" }; },
+      probe: () => { calls.push("probe"); return o.probe; },
+    } };
+  };
+  const repo = () => mk({ "package.json": pj({ scripts: { dev: "vite" }, devDependencies: { vite: "5" } }) });
+  const logs: Record<string, unknown>[] = [];
+  const t1: import("./router.ts").Task = { title: "t" };
+  const a = ops({}); assert.deepEqual(prepareApp(t1, repo(), { resuming: false, ops: a.ops, log: (e) => logs.push(e) }), {});
+  assert.deepEqual(a.calls, ["install:npm install", "start:http://localhost:5173"]); assert.deepEqual(t1.ui, { command: "npm run dev", url: "http://localhost:5173" });
+  const t2: import("./router.ts").Task = { title: "t" }; // detected port is wrong: the scout is asked, and its answer is verified too
+  const b = ops({ startOk: (u) => u.endsWith(":4000"), probe: { command: "npm run dev -- --port 4000", url: "http://localhost:4000" } });
+  prepareApp(t2, repo(), { resuming: false, ops: b.ops, log: (e) => logs.push(e) });
+  assert.deepEqual(b.calls, ["install:npm install", "start:http://localhost:5173", "probe", "start:http://localhost:4000"]); assert.equal(t2.ui!.url, "http://localhost:4000");
+  const t3: import("./router.ts").Task = { title: "t" }; // nothing answers: no ui, no run check, no failure
+  const c = ops({ startOk: () => false, probe: { command: "x", url: "http://localhost:1" } });
+  assert.deepEqual(prepareApp(t3, repo(), { resuming: false, ops: c.ops, log: (e) => logs.push(e) }), {}); assert.equal(t3.ui, undefined);
+  assert.equal(logs.at(-1)!.source, "none");
+  const t4: import("./router.ts").Task = { title: "t", ui: { command: "mine", url: "http://localhost:9" } }; // explicit settings are never second-guessed
+  const d = ops({}); prepareApp(t4, repo(), { resuming: false, ops: d.ops, log: (e) => logs.push(e) });
+  assert.deepEqual(d.calls, ["install:npm install"]); assert.equal(t4.ui!.command, "mine");
+  const t5: import("./router.ts").Task = { title: "t" }; const e = ops({ installOk: false });
+  assert.match(prepareApp(t5, repo(), { resuming: false, ops: e.ops, log: (x) => logs.push(x) }).error!, /dependency install failed[\s\S]*egress\.json/); assert.deepEqual(e.calls, ["install:npm install"]);
+  const f = ops({}); prepareApp({ title: "t" }, repo(), { resuming: true, ops: f.ops, log: () => {} }); assert.deepEqual(f.calls, []); // resume: nothing is redone
+  const g = ops({}); prepareApp({ title: "t" }, mk({ "package.json": pj({ scripts: { test: "x" } }) }), { resuming: false, ops: g.ops, log: () => {} }); assert.deepEqual(g.calls, []); // a library: no install, no start, no scout call
+});

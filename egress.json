@@ -1,6 +1,8 @@
 {
-  "_note": "Hosts agent containers may reach over HTTPS (port 443): the model provider only. A leading dot also matches subdomains.",
+  "_note": "Hosts agent containers may reach over HTTPS (port 443): the model provider and the package registries (dependency install). A leading dot also matches subdomains.",
   "allow": [
-    "tokens.therixai.com"
+    "tokens.therixai.com",
+    "registry.npmjs.org",
+    "registry.yarnpkg.com"
   ]
 }

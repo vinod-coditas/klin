@@ -694,7 +694,7 @@ test("ui: a spec that cannot run is not a red test, and a ui unit without a conf
   script({ spec: SPEC, plan: UI_PLAN, "unit-test": SPEC_OK, "unit-code": APP_CODE, review: REVIEW_OK });
   const none = await runFeature({ src: await uiSrc(), task: TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
   assert.equal(none.status, "escalated");
-  assert.match(none.reason!, /task\.json has no "ui"/);
+  assert.match(none.reason!, /could not find a way to start the app/);
   const badTask = await runFeature({ src: await uiSrc(), task: { ...TASK, ui: { command: "x", url: "https://example.com" } } as typeof TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
   assert.equal(badTask.status, "needs-human");
 });
