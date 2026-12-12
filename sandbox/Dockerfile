@@ -28,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gnupg lsb-relea
  && rm -rf /var/lib/apt/lists/*
 ENV PATH=/usr/lib/postgresql/17/bin:$PATH
 COPY factory-db.sh /usr/local/bin/factory-db
-RUN chmod +x /usr/local/bin/factory-db
+RUN sed -i 's/\r$//' /usr/local/bin/factory-db && chmod +x /usr/local/bin/factory-db # a Windows checkout may have CRLF line endings; a CRLF shebang cannot run
 
 # Non-root user; no sudo.
 RUN useradd -m -u 10001 agent
