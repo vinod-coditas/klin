@@ -1,3 +1,6 @@
+// Secrets and settings (FACTORY_LLM_API_KEY, FACTORY_GIT_TOKEN, FACTORY_REPORT_URL, FACTORY_REPORT_TOKEN, ...) may live in a .env file at the factory root.
+// It is gitignored, and a variable already set in the shell wins over the file.
+try { process.loadEnvFile(new URL("../.env", import.meta.url)); } catch { /* no .env file: the shell environment is used */ }
 const [cmd, arg] = process.argv.slice(2);
 // --commit: the factory commits each finished unit (and the fix) in the run's repo, as itself. --push: also push to origin (asks first; --auto skips the question). --branch=<name>: target branch, default the repo's current one.
 const gitFlags = (): { commit?: boolean; push?: boolean; branch?: string } | undefined => {
@@ -29,6 +32,7 @@ if (cmd === "run") { // free text in, verified change out: "Fix X in https://git
   const fs = await import("node:fs");
   const file = process.argv.find((a) => a.startsWith("--file="))?.slice(7);
   const text = file ? fs.readFileSync(file, "utf8") : process.argv.slice(3).filter((a) => !a.startsWith("--")).join(" ");
+  (await import("./reporter.ts")).spawnReporter([`--since=${Date.now() - 1000}`]); // Factory Floor status, only when FACTORY_REPORT_URL and FACTORY_REPORT_TOKEN are set
   const { runRequest, isDone } = await import("./intake.ts");
   const g = await import("./gitops.ts"), ff = await import("./featureflow.ts"), fx = await import("./fixflow.ts");
   const out = await runRequest(text, { auto: process.argv.includes("--auto"), push: process.argv.includes("--push"), branch: process.argv.find((a) => a.startsWith("--branch="))?.slice(9) }, {
@@ -43,6 +47,9 @@ if (cmd === "run") { // free text in, verified change out: "Fix X in https://git
   console.log(JSON.stringify(out, null, 2));
   if (out.workDir) (await import("./pr.ts")).buildPr(out.runDir!);
   process.exit(isDone(out) ? 0 : 1);
+}
+if (cmd === "report") { // report [--run=<runDir>] [--since=<ms>] [--exit-after-done] [--dry-run]: send status to Factory Floor (see factory/AGENTS.md)
+  await (await import("./reporter.ts")).runReporterCli(process.argv.slice(3));
 }
 if (cmd === "log" && arg) { // what the factory did in a run, in time order; --detail adds each agent's tool calls
   const { timeline } = await import("./logs.ts");
@@ -133,6 +140,7 @@ if (cmd === "amend" && arg) { // amend <runDir> "change request" [--now]: send a
 if (cmd === "resume" && arg) { // continue a feature, chore or new-project run that stopped (provider outage, quota, crash)
   const fs = await import("node:fs");
   const meta = JSON.parse(fs.readFileSync(`${arg}/run.json`, "utf8"));
+  (await import("./reporter.ts")).spawnReporter([`--run=${arg}`]);
   const flow = await import("./featureflow.ts");
   const o = { src: meta.src, task: meta.task, resume: arg, auto: process.argv.includes("--auto"), git: gitFlags() ?? meta.git }; // a resumed run keeps the git options it started with
   const r = await (meta.kind === "chore" ? flow.runChore(o) : meta.kind === "new-project" ? flow.runNewProject(o) : meta.kind === "feature" ? flow.runFeature(o) : Promise.reject(new Error(`resume is not supported for ${meta.kind} runs; start a new run`)));
@@ -220,5 +228,5 @@ if (cmd === "eval") {
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
-console.error("usage: factory <doctor | run <problem + repo url> [--auto] [--push] [--branch=<b>] | log <runDir> [--detail] | clone <url> [--into=<dir>] | push <runDir> | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
+console.error("usage: factory <doctor | run <problem + repo url> [--auto] [--push] [--branch=<b>] | log <runDir> [--detail] | clone <url> [--into=<dir>] | push <runDir> | report [--run=<runDir>] [--dry-run] | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
 process.exit(2);
