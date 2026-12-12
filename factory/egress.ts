@@ -27,7 +27,9 @@ export function startProxy(port: number, list: string[], log: (e: Record<string,
     log({ ts: new Date().toISOString(), decision: "deny", why: "plain http", url: _req.url });
     res.writeHead(403); res.end("egress: only allowlisted HTTPS hosts\n");
   });
+  srv.on("clientError", (_e, sock) => { sock.destroy(); }); // a malformed or reset request must never take the proxy down
   srv.on("connect", (req, client, head) => {
+    client.on("error", () => { /* a client that resets the connection (for example right after a 403) is normal; an unhandled 'error' would kill the proxy */ });
     const t = parseTarget(req.url ?? "");
     if (!t || t.port !== 443 || !allowed(t.host, list)) {
       log({ ts: new Date().toISOString(), decision: "deny", host: t?.host ?? req.url, port: t?.port });
@@ -39,6 +41,7 @@ export function startProxy(port: number, list: string[], log: (e: Record<string,
     up.on("error", () => client.destroy());
     client.on("error", () => up.destroy());
   });
+  srv.on("error", (e) => log({ ts: new Date().toISOString(), decision: "error", why: String(e.message).slice(0, 200) }));
   srv.listen(port, "0.0.0.0");
   return srv;
 }

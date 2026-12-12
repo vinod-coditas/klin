@@ -68,7 +68,7 @@ export function runAgent(o: AgentCall): AgentOut {
   for (let attempt = 1; ; attempt++) {
     const r = dockerRun({
       dir: o.dir,
-      env: { FACTORY_PHASE: o.phase, ...(cfg ? { OPENCODE_CONFIG_CONTENT: cfg } : {}) }, // custom provider; the key itself goes in by name (see sandbox.ts)
+      env: { FACTORY_PHASE: o.phase, ...(cfg ? { OPENCODE_CONFIG_CONTENT: cfg, OPENCODE_DISABLE_MODELS_FETCH: "true" } : {}) }, // custom provider; the key itself goes in by name (see sandbox.ts)
       network: "proxy", // the model API is the only thing an agent may reach, via the allowlist proxy
       timeoutMs: o.timeoutMs ?? activeTimeoutMs(),
       args: ["run", "--standalone", "--auto", "--format", "json", "--model", o.model, o.prompt],

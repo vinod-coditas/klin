@@ -20,7 +20,7 @@ let egressReady = false;
 export function ensureEgress(): void {
   if (egressReady) return;
   const allow = readFileSync(resolve("egress.json"));
-  const hash = createHash("sha1").update(allow).digest("hex").slice(0, 12);
+  const hash = createHash("sha1").update(allow).update(readFileSync(resolve("factory/egress.ts"))).digest("hex").slice(0, 12); // restart on a new allowlist OR new proxy code
   if (docker(["network", "inspect", NET]).status !== 0) {
     const n = docker(["network", "create", "--internal", NET]);
     if (n.status !== 0) throw new Error(`egress: cannot create network: ${n.stderr.trim()}`);

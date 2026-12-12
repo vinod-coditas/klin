@@ -761,3 +761,31 @@ test("custom model provider: config carries the key NAME only, validation catche
   for (const t of ["HTTP 502 Bad Gateway", "503 Service Unavailable", "error: 429 rate limit", "fetch failed", "ECONNRESET", "upstream timed out"]) assert.equal(isTransient(t), true, t);
   for (const t of ["401 Unauthorized", "403 forbidden", "404 not found 503", "invalid api key", ""]) assert.equal(isTransient(t), false, t);
 });
+
+test("egress proxy: a client that resets the connection after a denied CONNECT does not crash it", async () => {
+  const { startProxy } = await import("./egress.ts");
+  const net = await import("node:net");
+  const logs: Record<string, unknown>[] = [];
+  const srv = startProxy(0, ["tokens.therixai.com"], (e) => logs.push(e));
+  await new Promise((r) => srv.once("listening", r));
+  const port = (srv.address() as import("node:net").AddressInfo).port;
+  const crashed: Error[] = [];
+  const onErr = (e: Error) => crashed.push(e); process.on("uncaughtException", onErr);
+  try {
+    for (let i = 0; i < 3; i++) { // the pattern from the field: CONNECT to a host that is not allowed, then the client drops the socket hard
+      await new Promise<void>((done) => {
+        const c = net.connect(port, "127.0.0.1", () => c.write("CONNECT models.opencode.ai:443 HTTP/1.1\r\nHost: models.opencode.ai:443\r\n\r\n"));
+        c.once("data", () => { c.resetAndDestroy(); setTimeout(done, 20); });
+        c.on("error", () => done());
+      });
+    }
+    // an abrupt reset before any request is sent
+    await new Promise<void>((done) => { const c = net.connect(port, "127.0.0.1", () => { c.resetAndDestroy(); setTimeout(done, 20); }); c.on("error", () => done()); });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(crashed.map((e) => e.message), []);
+    assert.equal(logs.filter((l) => l.decision === "deny" && l.host === "models.opencode.ai").length, 3);
+    // still serving: a further denied request gets its 403
+    const reply = await new Promise<string>((res) => { const c = net.connect(port, "127.0.0.1", () => c.write("CONNECT example.com:443 HTTP/1.1\r\n\r\n")); c.once("data", (d) => { res(String(d)); c.destroy(); }); });
+    assert.match(reply, /403/);
+  } finally { process.off("uncaughtException", onErr); srv.close(); }
+});
