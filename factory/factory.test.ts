@@ -544,3 +544,21 @@ test("ask: read-only answer is recorded; a file change or empty reply escalates"
     assert.equal(readFileSync(join(src, "src", "a.ts"), "utf8"), "export const a = 1;\n"); // original repo untouched
   } finally { setAgentRunner(undefined); }
 });
+
+test("factory bin: runs from any directory and resolves path arguments against the caller's cwd", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join, resolve } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const bin = resolve("bin/factory.mjs");
+  const parent = mkdtempSync(join(tmpdir(), "bin-"));
+  mkdirSync(join(parent, "repo", "src"), { recursive: true });
+  writeFileSync(join(parent, "repo", "src", "uniquemarker.ts"), "export const x = 1;\n");
+  const run = (...a: string[]) => spawnSync(process.execPath, [bin, ...a], { cwd: parent, encoding: "utf8" });
+  const lint = run("lint-harness");
+  assert.equal(lint.status, 0, lint.stderr);
+  assert.match(lint.stdout, /harness ok/); // found the factory's own files although cwd is elsewhere
+  const kb = run("kb", "repo"); // "repo" exists only relative to the caller's cwd
+  assert.equal(kb.status, 0, kb.stderr);
+  assert.match(kb.stdout, /uniquemarker/);
+});

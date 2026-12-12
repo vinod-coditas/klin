@@ -151,5 +151,5 @@ if (cmd === "eval") {
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
-console.error("usage: factory <doctor | baseline <dir> | fix <fixtureDir> | feature <dir> [--auto] | ui [port] | eval [fixtureName]>");
+console.error("usage: factory <doctor | ask <dir> <question> | fix <dir> | feature <dir> [--auto] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
 process.exit(2);
