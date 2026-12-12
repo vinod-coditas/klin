@@ -19,6 +19,11 @@ if (cmd === "fix" && arg) {
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "fixed" ? 0 : 1);
 }
+if (cmd === "log" && arg) { // what the factory did in a run, in time order; --detail adds each agent's tool calls
+  const { timeline } = await import("./logs.ts");
+  console.log(timeline(arg, { detail: process.argv.includes("--detail") }));
+  process.exit(0);
+}
 if (cmd === "clone" && arg) { // clone (or fast-forward) a private repo into git-repos/<name>; credentials come from your git setup, never from the URL
   const { cloneRepo, GitError } = await import("./gitops.ts");
   try {
@@ -190,5 +195,5 @@ if (cmd === "eval") {
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
-console.error("usage: factory <doctor | clone <url> [--into=<dir>] | push <runDir> | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
+console.error("usage: factory <doctor | log <runDir> [--detail] | clone <url> [--into=<dir>] | push <runDir> | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
 process.exit(2);

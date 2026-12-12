@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { logsRoot } from "./logs.ts";
 import { basename, resolve } from "node:path";
 import { route } from "./router.ts";
 import { routerGate } from "./gate.ts";
@@ -46,7 +47,7 @@ const step = (c: Ctx, phase: string, agent: string, vars: Record<string, string>
 export async function runFix(opts: { src: string; task: Task; auto?: boolean; git?: GitOpts; modelsPath?: string; runRoot?: string }): Promise<FixResult> {
   const t0 = Date.now();
   const models = loadModels(opts.modelsPath);
-  const runDir = resolve(opts.runRoot ?? ".factory/runs", `fix-${Date.now()}`);
+  const runDir = resolve(opts.runRoot ?? logsRoot(), `fix-${Date.now()}`);
   mkdirSync(runDir, { recursive: true });
   writeMeta(runDir, { kind: "fix", src: resolve(opts.src), task: opts.task, git: opts.git });
   let sonarStatus: FixResult["sonar"] = "skipped"; // declared before finish(): the router path calls finish() early

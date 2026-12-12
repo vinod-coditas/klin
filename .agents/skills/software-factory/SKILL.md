@@ -18,6 +18,6 @@ The `factory` CLI owns the workflow. Do not improvise steps; call it and report 
 ## Rules
 - A fix needs a recorded baseline, a failing test, and one confirmed hypothesis before any patch. The CLI enforces this.
 - A feature goes spec, plan, then per unit tests-first (must fail) then code (must pass), then a regression and SonarQube gate.
-- Exit code 0 means verified. Anything else: read `result.json` in the run folder under `.factory/runs/` and relay `status` and `reason`. Never claim success without it.
+- Exit code 0 means verified. Anything else: read `result.json` in the run folder under `factory-logs/` and relay `status` and `reason`. Never claim success without it.
 - If the CLI escalates to a human, ask the user the question it reports. Do not guess an answer.
 - Agents run only inside the sandbox container. Do not run project code or tests on the host for a factory task.

@@ -610,3 +610,49 @@ test("git: a failed run commits nothing and pushes nothing; --commit alone never
   assert.equal(p.stop, undefined); assert.equal(p.pushed!.commits, 1);
   assert.match(g2.g(g2.remote, "log", "--format=%an", "-1", "main"), /Software Factory/);
 });
+
+test("logs: every agent step leaves a transcript folder and the timeline lets you trace the run", async () => {
+  const { readdirSync } = await import("node:fs");
+  const { timeline } = await import("./logs.ts");
+  setAgentRunner((o) => {
+    ({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE, review: REVIEW_OK } as Record<string, (o: AgentCall) => void>)[o.phase]?.(o);
+    return { ...out(), stdout: `{"type":"tool_use","part":{"tool":"edit","state":{"status":"completed","input":{"filePath":"src/coupon.ts"}}}}\n{"type":"text","part":{"text":"done with ${o.phase}"}}\n` };
+  });
+  const r = await run();
+  assert.equal(r.status, "done", r.reason);
+  const dirs = readdirSync(`${r.runDir}/agents`).sort();
+  assert.deepEqual(dirs.slice(0, 3), ["001-spec", "002-plan", "003-unit-test"]);
+  const meta = JSON.parse(readFileSync(`${r.runDir}/agents/003-unit-test/meta.json`, "utf8"));
+  assert.equal(meta.status, "ok"); assert.equal(meta.phase, "unit-test"); assert.ok(meta.changed.includes("test/u1.test.ts"));
+  assert.match(readFileSync(`${r.runDir}/agents/003-unit-test/prompt.md`, "utf8").toLowerCase(), /test/);
+  assert.match(readFileSync(`${r.runDir}/agents/003-unit-test/events.jsonl`, "utf8"), /tool_use/);
+  assert.match(readFileSync(`${r.runDir}/agents/003-unit-test/reply.md`, "utf8"), /ok/);
+  const tl = timeline(r.runDir, { detail: true });
+  assert.match(tl, /#1 spec ← \w+ · ok/);
+  assert.match(tl, /tool edit src\/coupon\.ts/);
+  assert.match(tl, /RESULT: done/);
+  assert.match(tl, /agent-start|started/);
+});
+
+test("logs: a step that never finished, a violation, and secrets are all visible in the record", async () => {
+  const { openAgentLog, scrub, timeline } = await import("./logs.ts");
+  process.env.FACTORY_TEST_API_KEY = "sk-live-abcdef123456";
+  assert.equal(scrub("key sk-live-abcdef123456 and https://user:pw@host/x"), "key *** and https://***@host/x");
+  const dir = `${ROOT}/crashed-run`; mkdirSync(dir, { recursive: true });
+  openAgentLog(dir, { seq: 1, phase: "unit-code", agent: "coder", model: "m", startedAt: new Date().toISOString(), status: "running" }, "prompt with sk-live-abcdef123456");
+  assert.doesNotMatch(readFileSync(`${dir}/agents/001-unit-code/prompt.md`, "utf8"), /sk-live/);
+  assert.match(timeline(dir), /unit-code ← coder NEVER FINISHED/);
+  assert.match(timeline(dir), /RESULT: none yet/);
+  delete process.env.FACTORY_TEST_API_KEY;
+});
+
+test("logs: runs default to <factory root>/factory-logs, wherever the command is typed; FACTORY_LOGS_DIR moves them", async () => {
+  const { logsRoot } = await import("./logs.ts");
+  const { basename, resolve: rs } = await import("node:path");
+  assert.equal(basename(logsRoot()), "factory-logs");
+  assert.equal(logsRoot(), rs(process.cwd(), "factory-logs")); // tests run from the factory root
+  const was = process.cwd(); process.chdir(rs(was, "evals")); // another folder: same place
+  try { assert.equal(logsRoot(), rs(was, "factory-logs")); } finally { process.chdir(was); }
+  process.env.FACTORY_LOGS_DIR = "elsewhere-logs";
+  try { assert.equal(logsRoot(), rs(was, "elsewhere-logs")); } finally { delete process.env.FACTORY_LOGS_DIR; }
+});

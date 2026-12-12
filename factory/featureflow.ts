@@ -1,4 +1,5 @@
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { logsRoot } from "./logs.ts";
 import { basename, resolve } from "node:path";
 import { route, approvals } from "./router.ts";
 import type { Task } from "./router.ts";
@@ -85,7 +86,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
   const auto = opts.auto ?? false;
   const models = loadModels(opts.modelsPath);
   const resuming = opts.resume !== undefined;
-  const runDir = resuming ? resolve(opts.resume!) : resolve(opts.runRoot ?? ".factory/runs", `${kind}-${Date.now()}`);
+  const runDir = resuming ? resolve(opts.resume!) : resolve(opts.runRoot ?? logsRoot(), `${kind}-${Date.now()}`);
   if (resuming && !existsSync(resolve(runDir, "work"))) throw new Error(`nothing to resume: ${runDir} has no work folder`);
   mkdirSync(runDir, { recursive: true });
   let src = opts.src ?? "";

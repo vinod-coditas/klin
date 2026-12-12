@@ -6,3 +6,4 @@ node_modules/
 dist/
 .spike/
 git-repos/
+factory-logs/

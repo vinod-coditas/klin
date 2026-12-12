@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
+import { logsRoot } from "./logs.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { listBacklog } from "./backlog.ts";
 
-// Read-only monitor: the run folders (.factory/runs/*) are the single source of truth, so the board cannot drift from reality.
+// Read-only monitor: the run folders (factory-logs/*) are the single source of truth, so the board cannot drift from reality.
 export interface RunView {
   id: string; kind: string; column: "running" | "done" | "needs-human" | "escalated";
   status: string; reason?: string; seconds?: number; tokens: number; cost: number; sonar?: string;
@@ -12,7 +13,7 @@ export interface RunView {
 
 const json = <T>(p: string): T | undefined => { try { return JSON.parse(readFileSync(p, "utf8").replace(/^﻿/, "")) as T; } catch { return undefined; } };
 
-export function listRuns(root = ".factory/runs"): RunView[] {
+export function listRuns(root = logsRoot()): RunView[] {
   if (!existsSync(root)) return [];
   return readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => {
     const dir = resolve(root, d.name);
@@ -62,7 +63,7 @@ document.addEventListener("keydown",e=>{if(e.key=="Escape")closeM()});
 async function poll(){try{runs=await (await fetch("/api/runs")).json();backlog=await (await fetch("/api/backlog")).json();draw()}catch(e){}}poll();setInterval(poll,3000);
 </script>`;
 
-export function startUi(port = 4173, root = ".factory/runs") {
+export function startUi(port = 4173, root = logsRoot()) {
   const srv = createServer((req, res) => {
     if (req.url?.startsWith("/api/backlog")) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(listBacklog("backlog", root))); return; }
     if (req.url?.startsWith("/api/runs")) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(listRuns(root))); return; }

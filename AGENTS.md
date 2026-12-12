@@ -11,12 +11,12 @@ Runs open-weight models. Full design and decisions: `docs/design.md`.
 - `workflows/` — fix | feature | new-project | chore state machines.
 - `sandbox/` — Docker image and compose (agent container, Sonar).
 - `evals/` — fixtures, rubrics, seeded bugs, router set.
-- `.factory/` — run state, audit log, token ledger (gitignored).
+- `factory-logs/` — every run and its logs (gitignored; `FACTORY_LOGS_DIR` moves it). `.factory/` — Sonar scratch only.
 
 ## Commands
 - `npm run doctor [-- --models]` — environment, config and (with `--models`) live model checks. Event day: `docs/event-day.md`.
 - `npm test` — unit tests (router, guards, regression diff, models, UI, harness lint). `npm run test:feature` needs Docker.
-- `npm run ask -- <repoDir> "question"` — read-only answer on a throwaway copy, with `path:line` evidence; saved as `.factory/runs/ask-*/answer.md`.
+- `npm run ask -- <repoDir> "question"` — read-only answer on a throwaway copy, with `path:line` evidence; saved as `factory-logs/ask-*/answer.md`.
 - `npm run fix -- <dir>` / `npm run feature -- <dir> [--auto]` / `chore` / `new-project` (via `factory/cli.ts`) — run a workflow on a dir with `task.json`. `npm run eval` scores the fixtures; `npm run eval:review` scores the reviewer agent. Backlog: `backlog/*.json`, `cli.ts backlog add|list|run`. Brownfield: `cli.ts practices|kb <repo>`; `cli.ts resume <runDir>` continues a stopped run.
 - `egress.json` — the only hosts agents may reach (HTTPS, via proxy). Add the model provider host here. `npm run test:egress` needs Docker.
 - `FACTORY_SONAR=off` (PowerShell: `$env:FACTORY_SONAR="off"`) skips the Sonar gate in any run; `test:feature` sets it itself.
@@ -31,6 +31,10 @@ Runs open-weight models. Full design and decisions: `docs/design.md`.
 - `factory amend <runDir> "change"` (any terminal) queues it in `<runDir>/inbox/`. The run looks at it between units and before the final gate (never mid-step): apply / later / ignore. If the run is stopped, `resume` picks it up.
 - Applying plans only the delta on top of the work copy: finished and in-flight units are kept, unstarted ones are replaced, new units are `c<N>u<k>`; approved at a `change` gate (feedback allowed). Existing tests the change makes wrong need a human's yes; `--auto` never approves that (stops `needs-human`, change stays queued). Applied changes are in `changes.json`, `run.json` (cumulative task) and `audit.jsonl`.
 - `--now` also kills the step in flight: the work copy rolls back to the pre-step copy and the run continues as a resume. Works for feature, chore, new-project; not `fix`.
+
+## Run records (trace what the factory did)
+- Every run folder keeps `audit.jsonl` (orchestrator decisions: gates, retries, commits, pushes, changes) and `agents/<seq>-<phase>/` per agent step: `prompt.md` (what it was told), `events.jsonl` (raw tool calls, text, tokens), `reply.md`, `meta.json` (status ok|failed|violation|provider-error|running, seconds, files changed, violations). `meta.json` is written before the agent starts, so a crashed step shows as "running".
+- `factory log <runDir> [--detail]` merges both into one timeline (`--detail` lists each agent's tool calls) and ends with the run's result. Keys and URL credentials are scrubbed from every record.
 
 ## Git: clone, commit, push
 - `factory clone <https-or-ssh-url> [--into=<dir>]` — clone (or fast-forward) a private repo into `git-repos/<name>`. Credentials: a stored sign-in in your git credential manager (sign in once with a plain `git fetch`; the factory never opens a sign-in dialog) or ssh-agent, or `FACTORY_GIT_TOKEN` (sent only to the repo's host, via the process environment). URLs with embedded credentials are refused; secrets are masked in output.

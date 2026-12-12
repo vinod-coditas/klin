@@ -16,11 +16,11 @@ Do these in order. Each step says what "good" looks like.
 7. **Smoke run**: `npm run fix -- evals/fixtures/seeded-bug-1` should end `fixed`; `npm run feature -- evals/features/feature-1 --auto` should end `done`.
 8. **Monitor**: `npm run ui` and open http://127.0.0.1:4173.
 9. **Run on the real task**: put `task.json` (`{"title": "...", "body": "..."}`) in the repo directory, then `npm run fix -- <dir>` or `npm run feature -- <dir>` (add `--auto` to skip approval prompts; without it the CLI asks).
-   Results are in `.factory/runs/<id>/`: `result.json`, `audit.jsonl`, `pr.md` (description with change diagram), `patch.diff`.
-10. **Land a verified change** in a real git repo: `node --experimental-strip-types factory/cli.ts apply .factory/runs/<id> <repoDir>`. It creates a branch and applies the patch; you review and commit.
+   Results are in `factory-logs/<id>/`: `result.json`, `audit.jsonl`, `pr.md` (description with change diagram), `patch.diff`.
+10. **Land a verified change** in a real git repo: `node --experimental-strip-types factory/cli.ts apply factory-logs/<id> <repoDir>`. It creates a branch and applies the patch; you review and commit.
 
 ## If something goes wrong
-- A feature, chore or new-project run stopped (quota, outage, crash): `node --experimental-strip-types factory/cli.ts resume .factory/runs/<id>` continues from the last finished step.
+- A feature, chore or new-project run stopped (quota, outage, crash): `node --experimental-strip-types factory/cli.ts resume factory-logs/<id>` continues from the last finished step.
 - `status: escalated, reason: model provider error ...`: quota, key or outage. Not a code problem; fix the provider and rerun.
 - `could not write failing tests` / `no verified fix`: the workflow refused to proceed without evidence. Read `audit.jsonl`.
 - Router says `needs-human`: the task text is too vague. Give a clearer title/body or run the workflow command directly.

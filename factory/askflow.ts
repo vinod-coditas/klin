@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { logsRoot } from "./logs.ts";
 import { resolve } from "node:path";
 import { loadModels } from "./models.ts";
 import { emptyUsage } from "./agent.ts";
@@ -15,7 +16,7 @@ export interface AskResult { status: "answered" | "escalated"; reason?: string; 
 // Read-only Q&A on a throwaway copy of the repo. Same sandbox, guard, audit and token accounting as the other workflows; no patch is produced.
 export async function runAsk(opts: { src: string; question: string; modelsPath?: string; runRoot?: string }): Promise<AskResult> {
   const models = loadModels(opts.modelsPath);
-  const runDir = resolve(opts.runRoot ?? ".factory/runs", `ask-${Date.now()}`);
+  const runDir = resolve(opts.runRoot ?? logsRoot(), `ask-${Date.now()}`);
   mkdirSync(runDir, { recursive: true });
   const task = { title: opts.question.split("\n")[0].slice(0, 120), body: opts.question };
   writeMeta(runDir, { kind: "ask", src: resolve(opts.src), task });

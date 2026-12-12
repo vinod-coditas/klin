@@ -1,4 +1,6 @@
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeAgentLog, nextSeq, openAgentLog } from "./logs.ts";
+import type { AgentMeta } from "./logs.ts";
 import { relative, resolve } from "node:path";
 import { modelFor } from "./models.ts";
 import type { Models } from "./models.ts";
@@ -28,11 +30,20 @@ export function step(
 ) {
   const before = snapshotFiles(c.work);
   const t0 = Date.now();
-  const r = runAgent({ dir: c.work, phase, model: modelFor(c.models, agent), prompt: renderPrompt(workflow, phase, vars, c.practices) });
+  const model = modelFor(c.models, agent);
+  const prompt = renderPrompt(workflow, phase, vars, c.practices);
+  const meta: AgentMeta = { seq: nextSeq(c.runDir), phase, agent, model, startedAt: new Date(t0).toISOString(), status: "running" };
+  const logDir = openAgentLog(c.runDir, meta, prompt); // written before the agent starts: a crash mid-step still leaves a trace
+  audit(c, { step: "agent-start", phase, agent, model, seq: meta.seq });
+  const r = runAgent({ dir: c.work, phase, model, prompt });
   const changed = changedPaths(before, snapshotFiles(c.work));
   const bad = violations(changed, (p) => (extraAllowed ? extraAllowed(p, before) : phaseAllows(phase, p)));
   c.usage[agent] = addUsage(c.usage[agent] ?? emptyUsage(), r.usage);
-  audit(c, { step: phase, agent, model: modelFor(c.models, agent), code: r.code, seconds: (Date.now() - t0) / 1000, usage: r.usage, changed, violations: bad, reply: r.text.slice(-300), providerError: r.providerError, stderr: r.code ? r.stderr.slice(-300) : undefined });
+  const seconds = (Date.now() - t0) / 1000;
+  const done: AgentMeta = { ...meta, seconds, code: r.code, changed, violations: bad, usage: r.usage, providerError: r.providerError,
+    status: r.providerError ? "provider-error" : bad.length ? "violation" : r.code ? "failed" : "ok" };
+  closeAgentLog(logDir, done, { stdout: r.stdout, stderr: r.stderr, reply: r.text });
+  audit(c, { step: phase, agent, model, seq: meta.seq, log: relative(c.runDir, logDir).replace(/\\/g, "/"), status: done.status, code: r.code, seconds, usage: r.usage, changed, violations: bad, reply: r.text.slice(-300), providerError: r.providerError, stderr: r.code ? r.stderr.slice(-300) : undefined });
   // A provider failure (quota, auth, outage) is not a bad hypothesis: stop and tell the human, do not burn retries.
   if (r.providerError) throw new ProviderError(`model provider error in step ${phase}: ${r.providerError}`);
   return { r, changed, bad, before };

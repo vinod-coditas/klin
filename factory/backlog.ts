@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { logsRoot } from "./logs.ts";
 import { resolve } from "node:path";
 import { route } from "./router.ts";
 import type { Task } from "./router.ts";
@@ -19,7 +20,7 @@ export function addTask(t: { title: string; body?: string; src?: string }, dir =
   return id;
 }
 
-export function listBacklog(dir = "backlog", runsRoot = ".factory/runs"): BacklogItem[] {
+export function listBacklog(dir = "backlog", runsRoot = logsRoot()): BacklogItem[] {
   if (!existsSync(dir)) return [];
   const taken = new Set(existsSync(runsRoot) ? readdirSync(runsRoot).map((r) => read(resolve(runsRoot, r, "run.json"))?.task?.title).filter(Boolean) : []);
   return readdirSync(dir).filter((f) => f.endsWith(".json")).flatMap((f) => {
