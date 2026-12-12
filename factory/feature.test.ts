@@ -427,3 +427,29 @@ test("feature flow: blocking questions with no human available hand over instead
   const r = await runFeature({ src: SRC, task: TASK, auto: false, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
   assert.equal(r.status, "needs-human");
 });
+
+test("hitl: feedback at the first approval gate sends that step back, then the revised text is approved and the run completes", async () => {
+  const { setPrompter } = await import("./human.ts");
+  const { route, approvals } = await import("./router.ts");
+  const first = approvals("feature", route(TASK).size).includes("prd") ? "spec" : "plan"; // the first gate asked
+  const prompts: Record<string, string[]> = { spec: [], plan: [] };
+  setAgentRunner((o) => {
+    if (o.phase === "spec" || o.phase === "plan") prompts[o.phase].push(o.prompt);
+    if (o.phase === "spec") SPEC(o);
+    else if (o.phase === "plan") PLAN(o);
+    else if (o.phase === "unit-test") REDTEST(o);
+    else if (o.phase === "unit-code") GOOD_CODE(o);
+    else if (o.phase === "review") REVIEW_OK(o);
+    return out();
+  });
+  const answers = ["make the acceptance criteria more specific"]; // first prompt gets feedback, every later one approves
+  setPrompter(async () => answers.shift() ?? "y");
+  try {
+    const r = await runFeature({ src: SRC, task: TASK, auto: false, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+    assert.equal(r.status, "done", r.reason);
+    assert.equal(prompts[first].length, 2); // produced, rejected with feedback, produced again
+    assert.match(first === "spec" ? prompts.spec[1] : prompts.plan[1], /make the acceptance criteria more specific/);
+    const g = readAudit(r.runDir).filter((x) => x.step === `approve-${first}`);
+    assert.deepEqual(g.map((x) => x.approved), [false, true]);
+  } finally { setPrompter(undefined); setAgentRunner(undefined); }
+});

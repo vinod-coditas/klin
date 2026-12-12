@@ -8,7 +8,7 @@ if (cmd === "baseline" && arg) {
 if (cmd === "fix" && arg) {
   const { runFix } = await import("./fixflow.ts");
   const task = JSON.parse((await import("node:fs")).readFileSync(`${arg}/task.json`, "utf8"));
-  const r = await runFix({ src: arg, task });
+  const r = await runFix({ src: arg, task, auto: process.argv.includes("--auto") });
   console.log(JSON.stringify({ ...r, hypotheses: r.hypotheses.map((h) => `${h.id} ${h.status}: ${h.cause}`) }, null, 2));
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "fixed" ? 0 : 1);

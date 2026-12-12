@@ -11,4 +11,6 @@ Do this:
 
 Reply with one line: the number of files you plan to change.
 
+{{feedback}}
+
 {{profile}}

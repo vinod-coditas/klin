@@ -3,33 +3,58 @@ import { createInterface } from "node:readline/promises";
 // Human-in-the-loop over the CLI. auto = the operator opted out of prompts (demo/eval), so gates pass and are logged as auto.
 // Not auto and no terminal attached = no human available: callers must escalate, never guess.
 export type Mode = "auto" | "human" | "unavailable";
+export interface Verdict { approved: boolean; feedback?: string; quit?: boolean; mode: Mode }
 
-const interactive = () => Boolean(process.stdin.isTTY);
+// Test seam: a scripted prompter stands in for the terminal. null = the operator closed the prompt (Ctrl+C / Ctrl+D).
+type Prompter = (question: string) => Promise<string | null>;
+let prompter: Prompter | undefined;
+export const setPrompter = (p: Prompter | undefined): void => { prompter = p; };
 
-export async function approve(auto: boolean, gate: string, summary: string): Promise<{ approved: boolean; feedback?: string; mode: Mode }> {
-  if (auto) return { approved: true, mode: "auto" };
-  if (!interactive()) return { approved: false, mode: "unavailable" };
+const interactive = () => prompter !== undefined || Boolean(process.stdin.isTTY);
+
+async function prompt(question: string): Promise<string | null> {
+  if (prompter) return prompter(question);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    console.log(`\n=== Approval needed: ${gate} ===\n${summary}\n`);
-    const a = (await rl.question("Approve? [y = yes / anything else = feedback for the agent]: ")).trim();
-    if (/^y(es)?$/i.test(a)) return { approved: true, mode: "human" };
-    return { approved: false, feedback: a || "rejected without comment", mode: "human" };
-  } finally {
-    rl.close();
-  }
+    return await new Promise<string | null>((resolve) => {
+      rl.once("close", () => resolve(null)); // Ctrl+D
+      rl.once("SIGINT", () => { resolve(null); rl.close(); }); // Ctrl+C: stop cleanly instead of hanging
+      rl.question(question).then((a) => resolve(a.trim()), () => resolve(null));
+    });
+  } finally { rl.close(); }
+}
+
+const SHOW_MAX = 3000;
+const bar = (s: string) => `\n${"-".repeat(3)} ${s} ${"-".repeat(Math.max(3, 64 - s.length))}`;
+
+export async function approve(auto: boolean, gate: string, summary: string, round?: { n: number; max: number }): Promise<Verdict> {
+  if (auto) return { approved: true, mode: "auto" };
+  if (!interactive()) return { approved: false, mode: "unavailable" };
+  const shown = summary.length > SHOW_MAX ? `${summary.slice(0, SHOW_MAX)}\n... (${summary.length - SHOW_MAX} more characters; the full text is saved under the run folder's reviews/)` : summary;
+  const rev = round && round.n > 0 ? ` (revision ${round.n} of ${round.max})` : "";
+  console.log(`${bar(`Approval needed: ${gate}${rev}`)}\n${shown}\n${bar("")}`);
+  const a = await prompt("[y] approve   [q] stop here   or type feedback to have the agent revise it\n> ");
+  if (a === null || /^q(uit)?$/i.test(a)) return { approved: false, quit: true, mode: "human" };
+  if (/^y(es)?$/i.test(a)) return { approved: true, mode: "human" };
+  return { approved: false, feedback: a || "rejected without comment", mode: "human" };
+}
+
+export async function confirm(auto: boolean, question: string, autoAnswer: boolean): Promise<{ yes: boolean; mode: Mode }> {
+  if (auto) return { yes: autoAnswer, mode: "auto" };
+  if (!interactive()) return { yes: false, mode: "unavailable" };
+  const a = await prompt(`\n${question} [y/N] `);
+  return { yes: a !== null && /^y(es)?$/i.test(a), mode: "human" };
 }
 
 export async function ask(auto: boolean, questions: string[]): Promise<{ answers?: string[]; mode: Mode }> {
   if (!questions.length) return { answers: [], mode: "auto" };
   if (auto) return { answers: questions.map(() => "(no human in the loop: proceed with your stated assumption)"), mode: "auto" };
   if (!interactive()) return { mode: "unavailable" };
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    const answers: string[] = [];
-    for (const q of questions) answers.push((await rl.question(`\nAgent question: ${q}\n> `)).trim());
-    return { answers, mode: "human" };
-  } finally {
-    rl.close();
+  const answers: string[] = [];
+  for (const q of questions) {
+    const a = await prompt(`\nAgent question: ${q}\n> `);
+    if (a === null) return { mode: "unavailable" }; // operator closed the prompt: no answers, do not guess
+    answers.push(a);
   }
+  return { answers, mode: "human" };
 }

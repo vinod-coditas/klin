@@ -562,3 +562,59 @@ test("factory bin: runs from any directory and resolves path arguments against t
   assert.equal(kb.status, 0, kb.stderr);
   assert.match(kb.stdout, /uniquemarker/);
 });
+
+// ---- human in the loop ----
+test("review gate: feedback re-runs the step, then approval passes; every round is recorded", async () => {
+  const { reviewGate } = await import("./gate.ts");
+  const { setPrompter } = await import("./human.ts");
+  const answers = ["split it up", "y"]; const seen: string[] = []; let text = "v0";
+  setPrompter(async () => answers.shift() ?? null);
+  try {
+    const rec: { approved: boolean; revision: number; feedback?: string }[] = [];
+    const stop = await reviewGate({ auto: false, name: "plan", read: () => text, redo: (fb) => { seen.push(fb); text = "v1"; return undefined; }, record: (g, _s, revision) => rec.push({ approved: g.approved, revision, feedback: g.feedback }) });
+    assert.equal(stop, undefined);
+    assert.deepEqual(seen, ["split it up"]);
+    assert.deepEqual(rec, [{ approved: false, revision: 0, feedback: "split it up" }, { approved: true, revision: 1, feedback: undefined }]);
+  } finally { setPrompter(undefined); }
+});
+
+test("review gate: quit, Ctrl+C, endless rejection and a failed revision all stop with a reason; auto and no-terminal never prompt", async () => {
+  const { reviewGate } = await import("./gate.ts");
+  const { setPrompter } = await import("./human.ts");
+  const base = { name: "spec", read: () => "s", record: () => {} };
+  let redone = 0;
+  const redo = () => { redone++; return undefined; };
+  try {
+    setPrompter(async () => "q");
+    assert.match((await reviewGate({ ...base, auto: false, redo }))!, /stopped by the operator/);
+    setPrompter(async () => null); // Ctrl+C / Ctrl+D
+    assert.match((await reviewGate({ ...base, auto: false, redo }))!, /stopped by the operator/);
+    assert.equal(redone, 0);
+    setPrompter(async () => "no, redo");
+    assert.match((await reviewGate({ ...base, auto: false, redo }))!, /still not approved after 2 revisions; last feedback: no, redo/);
+    assert.equal(redone, 2);
+    assert.equal(await reviewGate({ ...base, auto: false, redo: () => "revision produced nothing" }), "revision produced nothing");
+    setPrompter(async () => { throw new Error("must not prompt"); });
+    assert.equal(await reviewGate({ ...base, auto: true, redo }), undefined);
+    setPrompter(undefined); // the test runner has no terminal
+    assert.match((await reviewGate({ ...base, auto: false, redo }))!, /no human available/);
+  } finally { setPrompter(undefined); }
+});
+
+test("router gate: the operator's command wins only with a yes; --auto settles unsure, never a contradiction", async () => {
+  const { routerGate } = await import("./gate.ts");
+  const { setPrompter } = await import("./human.ts");
+  const rt = (type: string) => ({ type, size: "M", confidence: 0, needsHuman: type === "unknown", approvals: [], reasons: ["new-project=4", "feature=3"] }) as any;
+  try {
+    assert.equal((await routerGate("fix", rt("fix"), false)).ok, true);
+    assert.equal((await routerGate("new-project", rt("unknown"), true)).ok, true); // --auto: the command is the answer
+    assert.equal((await routerGate("fix", rt("feature"), true)).ok, false); // --auto never overrides a contradiction
+    setPrompter(async () => "y");
+    assert.match((await routerGate("new-project", rt("unknown"), false)).note!, /proceeding as new-project/);
+    assert.equal((await routerGate("fix", rt("feature"), false)).ok, true);
+    setPrompter(async () => "n");
+    assert.equal((await routerGate("new-project", rt("unknown"), false)).ok, false);
+    setPrompter(undefined);
+    assert.match((await routerGate("new-project", rt("unknown"), false)).reason!, /no human available/);
+  } finally { setPrompter(undefined); }
+});

@@ -10,4 +10,6 @@ Edit nothing except files under `.factory/`.
 
 Reply with one line: the number of modules.
 
+{{feedback}}
+
 {{profile}}

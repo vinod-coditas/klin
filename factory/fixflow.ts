@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { route } from "./router.ts";
+import { routerGate } from "./gate.ts";
 import type { Task } from "./router.ts";
 import { loadModels } from "./models.ts";
 import { blocking, formatFindings, runReview } from "./review.ts";
@@ -39,7 +40,7 @@ interface Ctx extends BaseCtx { state: FixState }
 const step = (c: Ctx, phase: string, agent: string, vars: Record<string, string>, extraAllowed?: (p: string, before: Map<string, string>) => boolean) =>
   rtStep(c, "fix", phase, agent, vars, extraAllowed);
 
-export async function runFix(opts: { src: string; task: Task; modelsPath?: string; runRoot?: string }): Promise<FixResult> {
+export async function runFix(opts: { src: string; task: Task; auto?: boolean; modelsPath?: string; runRoot?: string }): Promise<FixResult> {
   const t0 = Date.now();
   const models = loadModels(opts.modelsPath);
   const runDir = resolve(opts.runRoot ?? ".factory/runs", `fix-${Date.now()}`);
@@ -57,10 +58,11 @@ export async function runFix(opts: { src: string; task: Task; modelsPath?: strin
     return res;
   };
 
-  const rt = route(opts.task);
-  if (rt.type !== "fix") return finish(undefined, "needs-human", `router: type=${rt.type} (${rt.reasons.join(", ")})`);
+  const rg = await routerGate("fix", route(opts.task), opts.auto ?? false); // confirm in a terminal when the router is unsure or disagrees
+  if (!rg.ok) return finish(undefined, "needs-human", rg.reason);
 
   const c: Ctx = { work: prepareWorkdir(opts.src, runDir), runDir, models, state: newFixState(models.limits.maxCycles), task: opts.task, usage: {}, practices: loadPractices(opts.src) + loadLessons(opts.src) };
+  if (rg.note) audit(c, { step: "router", note: rg.note });
   try {
   const { maxRetries } = models.limits;
   const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: knowledge(c.work) };

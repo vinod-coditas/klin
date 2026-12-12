@@ -9,7 +9,8 @@ import { addUsage, emptyUsage, totalTokens, ProviderError } from "./agent.ts";
 import type { Usage } from "./agent.ts";
 import { restore } from "./files.ts";
 import { analyze, setup as sonarSetup, sonarUp } from "./sonar.ts";
-import { approve, ask } from "./human.ts";
+import { ask } from "./human.ts";
+import { reviewGate, routerGate } from "./gate.ts";
 import { writeMeta } from "./pr.ts";
 import { loadPractices } from "./practices.ts";
 import { loadLessons, recordLessons } from "./lessons.ts";
@@ -105,12 +106,16 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
   };
 
   const rt = route(opts.task);
-  if (rt.type !== kind) return finish(undefined, "needs-human", `router: type=${rt.type}, expected ${kind} (${rt.reasons.join(", ")})`);
-  const gates = approvals(rt.type, rt.size);
+  const rg = await routerGate(kind, rt, auto); // the operator picked the workflow: confirm in a terminal when the router is unsure or disagrees
+  if (!rg.ok) return finish(undefined, "needs-human", rg.reason);
+  const gates = approvals(kind, kind === "new-project" ? "L" : rt.size);
   const maxUnits = kind === "new-project" ? 6 : 4;
   const isE2e = (name: string) => kind === "new-project" && name.startsWith(E2E_PREFIX);
 
   const c: BaseCtx = { work: resuming ? resolve(runDir, "work") : prepareWorkdir(src, runDir), runDir, models, task: opts.task, usage: {}, practices: kind === "new-project" ? "" : loadPractices(src) + loadLessons(src) };
+  if (rg.note) audit(c, { step: "router", note: rg.note });
+  const overBy = (): string | undefined => overBudget(c) ? `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})` : undefined;
+  const revise = (what: string, fb: string) => `\n\nThe reviewer did not approve your previous ${what}. Revise it to address this feedback and write the file again:\n${fb}\n`;
   try {
     const { maxRetries } = models.limits;
     const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: knowledge(c.work) };
@@ -177,14 +182,19 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     if (kind === "chore") {
       const planDone = resuming && did("chore-plan") && existsSync(resolve(c.work, ".factory", "chore-plan.md")) && (!gates.includes("plan") || approvedBefore("approve-plan"));
       if (!planDone) step(c, kind, "chore-plan", "planner", { ...vars });
-      const plan = (() => { try { return readFileSync(resolve(c.work, ".factory", "chore-plan.md"), "utf8"); } catch { return ""; } })();
+      const readPlan = () => { try { return readFileSync(resolve(c.work, ".factory", "chore-plan.md"), "utf8"); } catch { return ""; } };
+      let plan = readPlan();
       if (!plan.trim()) return finish(c, "escalated", "chore plan step produced no .factory/chore-plan.md");
-      if (/^\s*NOT A CHORE:/im.test(plan)) return finish(c, "needs-human", `planner says this changes behaviour, so it is not a chore: ${plan.split("\n").find((l) => /NOT A CHORE:/i.test(l))}`);
+      const notChore = (p: string) => /^\s*NOT A CHORE:/im.test(p) ? `planner says this changes behaviour, so it is not a chore: ${p.split("\n").find((l) => /NOT A CHORE:/i.test(l))}` : undefined;
+      const nc = notChore(plan);
+      if (nc) return finish(c, "needs-human", nc);
       if (gates.includes("plan") && !planDone) {
-        const g = await approve(auto, "plan", plan.slice(0, 3000));
-        audit(c, { step: "approve-plan", ...g });
-        recordReview(c, "chore-plan", plan, g);
-        if (!g.approved) return finish(c, "needs-human", g.mode === "unavailable" ? "plan approval needed, no human available" : `plan rejected: ${g.feedback}`);
+        const stop = await reviewGate({
+          auto, name: "plan", read: () => plan,
+          redo: (fb) => { const o = overBy(); if (o) return o; step(c, kind, "chore-plan", "planner", { ...vars, feedback: revise("chore plan", fb) }); plan = readPlan(); return plan.trim() ? notChore(plan) : "chore plan revision produced no .factory/chore-plan.md"; },
+          record: (g, shown, revision) => { audit(c, { step: "approve-plan", ...g, revision }); recordReview(c, "chore-plan", shown, g); },
+        });
+        if (stop) return finish(c, "needs-human", stop);
       }
       let fb = "";
       let ok = resuming && did("chore-green");
@@ -215,13 +225,16 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       if (!a.answers) return finish(c, "needs-human", "agent has blocking questions and no human is available");
       answers = qs.map((q, i) => `Q: ${q}\nA: ${a.answers![i]}`).join("\n");
     }
-    const specText = (() => { try { return readFileSync(resolve(c.work, ".factory", "spec.md"), "utf8"); } catch { return ""; } })();
+    const readSpec = () => { try { return readFileSync(resolve(c.work, ".factory", "spec.md"), "utf8"); } catch { return ""; } };
+    let specText = readSpec();
     if (!specText.trim()) return finish(c, "escalated", "spec step produced no .factory/spec.md");
     if (gates.includes("prd") && !approvedBefore("approve-spec")) {
-      const g = await approve(auto, "spec", specText.slice(0, 3000));
-      audit(c, { step: "approve-spec", ...g });
-      recordReview(c, "spec", specText, g);
-      if (!g.approved) return finish(c, "needs-human", g.mode === "unavailable" ? "spec approval needed, no human available" : `spec rejected: ${g.feedback}`);
+      const stop = await reviewGate({
+        auto, name: "spec", read: () => specText,
+        redo: (fb) => { const o = overBy(); if (o) return o; step(c, kind, "spec", "spec", { ...vars, answers: `${answers || "(none yet)"}${revise("spec", fb)}` }); specText = readSpec(); return specText.trim() ? undefined : "spec revision produced no .factory/spec.md"; },
+        record: (g, shown, revision) => { audit(c, { step: "approve-spec", ...g, revision }); recordReview(c, "spec", shown, g); },
+      });
+      if (stop) return finish(c, "needs-human", stop);
     }
 
     // 1b. new project only: architecture (approved at the same gate level as the PRD), then acceptance tests that must fail first
@@ -230,13 +243,16 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       const archFile = resolve(c.work, ".factory", "architecture.md");
       const archDone = resuming && did("architecture") && existsSync(archFile);
       if (!archDone) step(c, kind, "architecture", "planner", { ...vars });
-      const arch = (() => { try { return readFileSync(archFile, "utf8"); } catch { return ""; } })();
+      const readArch = () => { try { return readFileSync(archFile, "utf8"); } catch { return ""; } };
+      let arch = readArch();
       if (!arch.trim()) return finish(c, "escalated", "architecture step produced no .factory/architecture.md");
       if (gates.includes("prd") && !approvedBefore("approve-architecture")) {
-        const g = await approve(auto, "architecture", arch.slice(0, 3000));
-        audit(c, { step: "approve-architecture", ...g });
-        recordReview(c, "architecture", arch, g);
-        if (!g.approved) return finish(c, "needs-human", g.mode === "unavailable" ? "architecture approval needed, no human available" : `architecture rejected: ${g.feedback}`);
+        const stop = await reviewGate({
+          auto, name: "architecture", read: () => arch,
+          redo: (fb) => { const o = overBy(); if (o) return o; step(c, kind, "architecture", "planner", { ...vars, feedback: revise("architecture", fb) }); arch = readArch(); return arch.trim() ? undefined : "architecture revision produced no .factory/architecture.md"; },
+          record: (g, shown, revision) => { audit(c, { step: "approve-architecture", ...g, revision }); recordReview(c, "architecture", shown, g); },
+        });
+        if (stop) return finish(c, "needs-human", stop);
       }
       if (resuming) for (const s of prior.filter((x) => x.step === "e2e-red")) (s.failing as string[]).forEach((n) => pending.add(n));
       let fb = "";
@@ -264,20 +280,30 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       const crit = criteriaFrom(specText);
       if (crit.length >= 1 && crit.length <= 8) { units = [{ id: "u1", title: opts.task.title.slice(0, 80), acceptance: crit, testFile: "test/u1.test.ts" }]; via = "spec (small task: planner skipped)"; }
     }
-    for (let attempt = 1; attempt <= maxRetries && !units.length; attempt++) {
-      step(c, kind, "plan", "planner", { ...vars, feedback });
-      const p = readJson<Unit[]>(resolve(c.work, ".factory", "plan.json"));
-      const ok = validPlan(p, maxUnits);
-      if (ok) units = p!; else feedback = `Your last plan.json was missing or invalid. Write a JSON array of 1-${maxUnits} units with id, title, acceptance[] and testFile (test/<id>.test.ts).`;
-    }
+    const planLoop = () => {
+      for (let attempt = 1; attempt <= maxRetries && !units.length; attempt++) {
+        step(c, kind, "plan", "planner", { ...vars, feedback });
+        const p = readJson<Unit[]>(resolve(c.work, ".factory", "plan.json"));
+        const ok = validPlan(p, maxUnits);
+        if (ok) units = p!; else feedback = `Your last plan.json was missing or invalid. Write a JSON array of 1-${maxUnits} units with id, title, acceptance[] and testFile (test/<id>.test.ts).`;
+      }
+    };
+    planLoop();
     if (!units.length) return finish(c, "escalated", "could not produce a valid unit plan");
     audit(c, { step: "plan", units: units.map((u) => u.id), via });
     if (gates.includes("plan") && !approvedBefore("approve-plan")) {
-      const planText = units.map((u) => `${u.id}: ${u.title}${u.dependsOn?.length ? ` (after ${u.dependsOn.join(", ")})` : ""}\n   ${u.acceptance.join("\n   ")}`).join("\n");
-      const g = await approve(auto, "plan", planText);
-      audit(c, { step: "approve-plan", ...g });
-      recordReview(c, "plan", planText, g);
-      if (!g.approved) return finish(c, "needs-human", g.mode === "unavailable" ? "plan approval needed, no human available" : `plan rejected: ${g.feedback}`);
+      const planText = () => units.map((u) => `${u.id}: ${u.title}${u.dependsOn?.length ? ` (after ${u.dependsOn.join(", ")})` : ""}\n   ${u.acceptance.join("\n   ")}`).join("\n");
+      const stop = await reviewGate({
+        auto, name: "plan", read: planText,
+        redo: (fb) => {
+          const o = overBy(); if (o) return o;
+          units = []; feedback = revise("plan.json", fb); planLoop();
+          if (!units.length) return "plan revision produced no valid unit plan";
+          audit(c, { step: "plan", units: units.map((u) => u.id), via: "revision after feedback" });
+        },
+        record: (g, shown, revision) => { audit(c, { step: "approve-plan", ...g, revision }); recordReview(c, "plan", shown, g); },
+      });
+      if (stop) return finish(c, "needs-human", stop);
     }
 
     // 3. each unit: red then green

@@ -22,6 +22,10 @@ Runs open-weight models. Full design and decisions: `docs/design.md`.
 - `npm run ui` — run/monitor board. `npm run lint-harness` / `npm run build-adapters` — check / regenerate `.opencode` and `.claude` (generated, never hand-edit).
 - `models.json` — the only place model names live (tiers, agent→tier, retry/step limits).
 
+## Human in the loop
+- Without `--auto` in a terminal, the spec/PRD, architecture and plan gates prompt: `y` approves, `q` (or Ctrl+C) stops, any other text is feedback and re-runs that step (max 2 revisions; every round is in `audit.jsonl` and `reviews/`). A stopped run continues with `factory resume <runDir>`.
+- The router is a safety net for the command you chose: unsure -> asks you (`--auto` proceeds as the command says); it reads another type -> only an interactive `y` overrides it (`--auto` never does). No terminal and no `--auto` -> `needs-human`, never a guess.
+
 ## Hard rules
 1. Agents run only inside the sandbox container on a git worktree. Never act on the host.
 2. A fix needs a recorded baseline and a failing test before any patch, and one confirmed hypothesis before the patch.
