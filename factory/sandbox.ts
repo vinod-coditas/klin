@@ -60,7 +60,7 @@ export function dockerRun(opts: {
   const network = opts.network ?? "none"; // default deny: a caller must ask for network access
   if (network === "proxy") ensureEgress();
   const proxyEnv = network === "proxy"
-    ? { HTTPS_PROXY: PROXY_URL, HTTP_PROXY: PROXY_URL, https_proxy: PROXY_URL, http_proxy: PROXY_URL, NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1" }
+    ? { HTTPS_PROXY: PROXY_URL, HTTP_PROXY: PROXY_URL, https_proxy: PROXY_URL, http_proxy: PROXY_URL, NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1", NODE_USE_ENV_PROXY: "1" } // NODE_USE_ENV_PROXY: Node's own fetch (corepack downloading a pinned pnpm) honours the proxy variables
     : {};
   const env = [
     ...[...PASSTHROUGH_ENV, ...providerKeyNames(), ...(opts.secretEnv ?? [])].filter((n) => process.env[n]).flatMap((n) => ["-e", n]), // names only: the value never touches a command line

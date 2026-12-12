@@ -872,3 +872,14 @@ test("private registry: the token is referred to by name, only for hosts the pro
   assert.ok(allow.includes("docs.example.test") && allow.includes(".corp.example.test") && allow.includes("evil.test") && allow.includes("registry.npmjs.org"));
   assert.ok(!allow.includes("bad_host;rm"), "invalid host names are dropped");
 });
+
+test("a pnpm workspace whose root lists no dependencies still gets installed (lockfile or workspace file is enough)", async () => {
+  const { detectApp } = await import("./appdetect.ts");
+  const mk = (files: Record<string, string>) => { const d = mkdtempSync(join(tmpdir(), "ws-")); for (const [f, c] of Object.entries(files)) { mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), c); } return d; };
+  const root = JSON.stringify({ name: "demo", private: true, scripts: { dev: "pnpm -r --parallel run dev" } });
+  const a = detectApp(mk({ "package.json": root, "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n', "pnpm-lock.yaml": "lockfileVersion: 9", "apps/api/package.json": '{"name":"api"}' }));
+  assert.equal(a.install, "COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm install --frozen-lockfile");
+  assert.equal(detectApp(mk({ "package.json": root, "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n' })).install, "COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm install"); // workspace file alone: pnpm, no lockfile to freeze
+  assert.equal(detectApp(mk({ "package.json": root, "pnpm-lock.yaml": "x", "node_modules/.keep": "" })).install, undefined); // already installed
+  assert.equal(detectApp(mk({ "package.json": JSON.stringify({ name: "x", scripts: { build: "tsc" } }) })).install, undefined); // nothing to install
+});

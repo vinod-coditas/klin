@@ -24,16 +24,20 @@ const FRAMEWORKS: { dep: string; port: number }[] = [
 
 export function detectApp(dir: string): Detected {
   const notes: string[] = [];
-  let pkg: { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; workspaces?: unknown };
+  let pkg: { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; workspaces?: unknown; packageManager?: string };
   try { pkg = JSON.parse(readFileSync(resolve(dir, "package.json"), "utf8").replace(/^﻿/, "")); } catch { return { notes: ["no package.json: not a Node project, nothing to install or start"] }; }
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const scripts = pkg.scripts ?? {};
-  const pm = existsSync(resolve(dir, "pnpm-lock.yaml")) ? "pnpm" : existsSync(resolve(dir, "yarn.lock")) ? "yarn" : "npm";
+  const declared = /^(pnpm|yarn)@/.exec(pkg.packageManager ?? "")?.[1];
+  const pm = existsSync(resolve(dir, "pnpm-lock.yaml")) || existsSync(resolve(dir, "pnpm-workspace.yaml")) || declared === "pnpm" ? "pnpm" : existsSync(resolve(dir, "yarn.lock")) || declared === "yarn" ? "yarn" : "npm";
   // corepack ships with Node: no global install, no root; it downloads the pinned pnpm/yarn through the proxy
   const run = pm === "npm" ? "npm" : `COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack ${pm}`;
   let install: string | undefined;
-  if (Object.keys(deps).length && !existsSync(resolve(dir, "node_modules"))) {
-    install = pm === "npm" ? (existsSync(resolve(dir, "package-lock.json")) ? "npm ci" : "npm install") : `${run} install --frozen-lockfile`;
+  // A workspace root lists no dependencies itself (they live in apps/* and packages/*), so a lockfile or a workspace file also means "install".
+  const lockfile = ["pnpm-lock.yaml", "yarn.lock", "package-lock.json"].some((f) => existsSync(resolve(dir, f)));
+  const workspace = !!pkg.workspaces || existsSync(resolve(dir, "pnpm-workspace.yaml"));
+  if ((Object.keys(deps).length || lockfile || workspace) && !existsSync(resolve(dir, "node_modules"))) {
+    install = pm === "npm" ? (existsSync(resolve(dir, "package-lock.json")) ? "npm ci" : "npm install") : `${run} install${lockfile ? " --frozen-lockfile" : ""}`;
   }
   if (pkg.workspaces || existsSync(resolve(dir, "pnpm-workspace.yaml"))) notes.push("monorepo: only the root start script is tried; add factory.json if the app lives in a package");
   const framework = FRAMEWORKS.find((f) => f.dep in deps || new RegExp(`\\b${f.dep.replace(/[@/]/g, ".")}\\b`).test(Object.values(scripts).join(" ")));
