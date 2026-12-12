@@ -7,8 +7,11 @@ Loaded when working inside `factory/`. The root `AGENTS.md` stays short and poin
 - `factory-db start <DATABASE_URL> [init.sql]` starts a throwaway PostgreSQL 17 inside the container (localhost only, trust auth, data in /tmp), creates the URL's role and database and runs the init script. Containers cannot reach each other, so a database for tests has to live in the same container.
 
 ## Private registries and extra hosts (no company hosts live in the code)
-- `FACTORY_EGRESS_ALLOW` (comma/space-separated host names, leading dot = subdomains) adds hosts to `egress.json` for this machine only. `FACTORY_NPM_TOKEN` is the token for the registries the project's own `.npmrc` names (https only): the install container writes a `~/.npmrc` that refers to `${FACTORY_NPM_TOKEN}`, so it is in no project file, command line or log, and agent containers never get it.
+- `FACTORY_EGRESS_ALLOW` (comma/space-separated host names, leading dot = subdomains) adds hosts to `egress.json` for this machine only; the value `*` allows any HTTPS host (port 443; connections are still logged; `doctor` warns), an opt-in for when the allowlist gets in the way. `FACTORY_NPM_TOKEN` is the token for the registries the project's own `.npmrc` names (https only): the install container writes a `~/.npmrc` that refers to `${FACTORY_NPM_TOKEN}`, so it is in no project file, command line or log, and agent containers never get it.
 - A docs site behind a browser sign-in cannot be read by agents; if the package ships its docs (for example under `node_modules/<pkg>/agents/`), they are read from there after install.
+
+## Package cache
+- Dependencies are not re-downloaded every run: the Docker volume `factory-pkg-cache` (mounted at /cache) holds the npm/pnpm/yarn package stores and the pnpm versions corepack fetched. Only the install step can write it; tests, checks and agents mount it read-only. The first run fills it, later installs reuse it (writing node_modules into the run folder is still the slow part on Windows). Clear it with `docker volume rm factory-pkg-cache`; rebuilding the image does not change an existing volume.
 
 ## Free-text requests (`factory run`)
 - `factory run "Fix the password reset bug in https://github.com/acme/app, the email is never sent" [--auto] [--push] [--branch=<b>] [--file=<request.txt>]`: finds the repo URL by pattern (never the model), clones or fast-forwards it into `git-repos/`, lets the router pick fix / feature / chore, then runs that workflow with per-unit factory commits. The original text is kept in `run.json` (`task.source`).

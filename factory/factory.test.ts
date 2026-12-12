@@ -893,3 +893,10 @@ test("snapshot skips node_modules at any depth and never follows symlinks (works
   try { symlinkSync(join(d, "packages", "shared"), join(d, "apps", "api", "link"), "junction"); } catch { /* no permission to link: the node_modules case still holds */ }
   assert.deepEqual([...snapshotFiles(d).keys()].sort(), ["apps/api/src.ts", "packages/shared/i.ts"]);
 });
+
+test("egress wildcard: * allows any host, but only when asked for; the default list stays strict", async () => {
+  const { allowed } = await import("./egress.ts");
+  assert.equal(allowed("anything.example.test", ["tokens.example.test"]), false);
+  assert.equal(allowed("anything.example.test", ["tokens.example.test", "*"]), true);
+  assert.equal(allowed("anything.example.test", []), false);
+});

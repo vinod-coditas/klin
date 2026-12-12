@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs";
 // Runs inside a container (see sandbox.ts), so this file must stay dependency-free.
 
 // "api.example.com" matches itself; ".example.com" matches the domain and any subdomain.
+// "*" allows any host (HTTPS port 443 only; every connection is still logged). Opt-in through FACTORY_EGRESS_ALLOW=*, never the default.
 export function allowed(host: string, list: string[]): boolean {
+  if (list.includes("*")) return true;
   const h = host.toLowerCase().replace(/\.$/, "");
   return list.some((raw) => {
     const a = raw.toLowerCase();
@@ -49,7 +51,7 @@ export function startProxy(port: number, list: string[], log: (e: Record<string,
 // Container entry: node egress.ts <port> <allowlist.json>
 if (process.argv[1]?.endsWith("egress.ts") && process.argv[2]) {
   // egress.json plus FACTORY_EGRESS_ALLOW (comma or space separated host names; a leading dot also matches subdomains): the factory carries no company hosts.
-  const extra = (process.env.FACTORY_EGRESS_ALLOW ?? "").split(/[\s,]+/).filter((h) => /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(h));
+  const extra = (process.env.FACTORY_EGRESS_ALLOW ?? "").split(/[\s,]+/).filter((h) => h === "*" || /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(h));
   const list: string[] = [...JSON.parse(readFileSync(process.argv[3], "utf8").replace(/^﻿/, "")).allow, ...extra];
   startProxy(Number(process.argv[2]), list);
   console.log(JSON.stringify({ listening: Number(process.argv[2]), allow: list }));
