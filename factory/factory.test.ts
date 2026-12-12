@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { route, approvals } from "./router.ts";
 import { WORKFLOWS } from "./workflows.ts";
 import { newFixState, canPatch, recordPatch, onVerifyFailed, regressionDiff } from "./fix.ts";
@@ -689,4 +692,26 @@ test("choose: auto picks, no terminal gives no answer, q and Ctrl+C stop, bad ke
     setPrompter(async () => "q"); assert.equal((await choose(false, "t", opts, "a")).key, "q");
     setPrompter(async () => null); assert.equal((await choose(false, "t", opts, "a")).key, "q");
   } finally { setPrompter(undefined); }
+});
+
+test("ui tests: report parsing, config safety and validation (no browser needed)", async () => {
+  const { parsePlaywright, validUi, configText, hasUiSpecs, UI_ERROR } = await import("./uitest.ts");
+  const rep = { suites: [{ title: "u1.spec.ts", file: "u1.spec.ts", specs: [{ title: "shows a button", ok: true, tests: [{ status: "expected" }] }, { title: "skipped one", ok: true, tests: [{ status: "skipped" }] }],
+    suites: [{ title: "cart", specs: [{ title: "adds an item", ok: false, tests: [{ status: "unexpected" }] }] }] }] };
+  assert.deepEqual(parsePlaywright(rep), { passed: ["ui: u1.spec.ts › shows a button"], failed: ["ui: u1.spec.ts › cart › adds an item"] });
+  assert.deepEqual(parsePlaywright({}), { passed: [], failed: [] });
+  assert.ok(UI_ERROR.startsWith("ui: "));
+  assert.equal(validUi({ command: "npm run dev", url: "http://localhost:5173" }), true);
+  assert.equal(validUi({ command: "node s.mjs", url: "http://127.0.0.1:4173/app" }), true);
+  for (const bad of [undefined, {}, { command: "", url: "http://localhost:1" }, { command: "x", url: "https://example.com" }, { command: "x", url: "http://localhost.evil.com" }, { command: "x", url: "http://evil.com/localhost" }, { command: "x".repeat(400), url: "http://localhost:1" }]) assert.equal(validUi(bad), false, JSON.stringify(bad));
+  const evil = configText({ command: 'x"; process.exit(0); "', url: "http://localhost:9" });
+  assert.match(evil, /command: "x\\"; process\.exit\(0\); \\""/); // the value stays a string literal; it cannot break out of the config
+  assert.match(evil, /headless: true/);
+  const d = mkdtempSync(join(tmpdir(), "ui-")); assert.equal(hasUiSpecs(d), false);
+  mkdirSync(join(d, "test", "ui"), { recursive: true }); writeFileSync(join(d, "test", "ui", "notes.md"), "x"); assert.equal(hasUiSpecs(d), false);
+  writeFileSync(join(d, "test", "ui", "u1.spec.ts"), ""); assert.equal(hasUiSpecs(d), true);
+  const { validPlan } = await import("./featureflow.ts");
+  const u = { id: "u1", title: "t", acceptance: ["a"], testFile: "test/u1.test.ts" };
+  assert.equal(validPlan([{ ...u, ui: true }], 4), true);
+  assert.equal(validPlan([{ ...u, ui: "yes" }], 4), false);
 });

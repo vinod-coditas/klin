@@ -48,6 +48,7 @@ export function doctor(opts: { models: boolean }): Check[] {
     check("opencode", () => run("opencode", ["--version"])),
     check("git", () => run("git", ["--version"])),
     check("sandbox image", () => (run("docker", ["image", "inspect", IMAGE, "--format", "{{.Id}}"]), `${IMAGE} present`)),
+    check("browser tests (playwright + chromium in image)", () => run("docker", ["run", "--rm", "--entrypoint", "playwright", IMAGE, "--version"])),
   ];
   let tiers: string[] = [];
   try {

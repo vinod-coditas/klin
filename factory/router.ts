@@ -1,7 +1,7 @@
 // Task router: rules first. Unclear -> needsHuman (an LLM fallback can be added later behind the same shape).
 export type TaskType = "fix" | "feature" | "new-project" | "chore";
 export type Size = "S" | "M" | "L";
-export interface Task { title: string; body?: string; labels?: string[] }
+export interface Task { title: string; body?: string; labels?: string[]; ui?: { command: string; url: string } } // ui: how to start the app for browser tests
 export interface Route {
   type: TaskType | "unknown";
   size: Size;

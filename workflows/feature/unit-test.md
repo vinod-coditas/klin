@@ -12,7 +12,7 @@ Do this:
 3. Cover every acceptance criterion with exact names, signatures and edge cases from the spec. Give each test a descriptive name.
 4. Do not edit anything under `src/` and do not change existing tests.
 5. Run `node --experimental-strip-types --test test/*.test.ts` and confirm the new tests FAIL because the feature is missing (not because of syntax errors).
-{{rewrites}}{{feedback}}
+{{ui}}{{rewrites}}{{feedback}}
 Reply with one line: the number of tests written.
 
 What the codebase looks like (generated, use it to match style and patterns):

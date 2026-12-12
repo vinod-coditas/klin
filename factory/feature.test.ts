@@ -656,3 +656,45 @@ test("logs: runs default to <factory root>/factory-logs, wherever the command is
   process.env.FACTORY_LOGS_DIR = "elsewhere-logs";
   try { assert.equal(logsRoot(), rs(was, "elsewhere-logs")); } finally { delete process.env.FACTORY_LOGS_DIR; }
 });
+
+// Real browser: a tiny app, a Playwright spec written by the (scripted) tester, headless Chromium in the sandbox container.
+async function uiSrc() {
+  const { cpSync, mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const src = mkdtempSync(resolve(tmpdir(), "factory-ui-")); cpSync(SRC, src, { recursive: true });
+  writeFileSync(resolve(src, "server.mjs"), page("<h1>Coupons</h1>"));
+  return src;
+}
+const page = (body: string) => `import http from "node:http";\nhttp.createServer((q, s) => { s.setHeader("content-type", "text/html"); s.end(${JSON.stringify(`<!doctype html><title>Shop</title>${body}`)}); }).listen(4173);\n`;
+const UI_TASK = { ...TASK, ui: { command: "node server.mjs", url: "http://localhost:4173" } };
+const UI_PLAN = (o: AgentCall) => w(o, ".factory/plan.json", JSON.stringify([{ id: "u1", title: "apply button", acceptance: ["the page shows an Apply coupon button"], testFile: "test/u1.test.ts", ui: true }]));
+const SPEC_OK = (o: AgentCall) => w(o, "test/ui/u1.spec.ts", `import { test, expect } from "@playwright/test";\ntest("shows the apply button", async ({ page }) => {\n  await page.goto("/");\n  await expect(page.getByRole("button", { name: "Apply coupon" })).toBeVisible();\n});\n`);
+const APP_CODE = (o: AgentCall) => writeFileSync(resolve(o.dir, "server.mjs"), page(`<h1>Coupons</h1><button>Apply coupon</button>`));
+
+test("ui: a browser unit goes red then green in real headless Chromium, and artifacts are kept", { timeout: 280_000 }, async () => {
+  const src = await uiSrc();
+  script({ spec: SPEC, plan: UI_PLAN, "unit-test": SPEC_OK, "unit-code": APP_CODE, review: REVIEW_OK });
+  const r = await runFeature({ src, task: UI_TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+  assert.equal(r.status, "done", r.reason);
+  assert.equal(r.units[0].status, "done");
+  const audit = readFileSync(`${r.runDir}/audit.jsonl`, "utf8");
+  assert.match(audit, /"step":"red"[^\n]*ui: u1\.spec\.ts › shows the apply button/); // the browser test failed before the code existed
+  assert.match(audit, /"step":"green"/);
+  const { existsSync } = await import("node:fs");
+  assert.ok(existsSync(`${r.runDir}/ui/001`), "the red run's screenshots and traces are kept with the run");
+});
+
+test("ui: a spec that cannot run is not a red test, and a ui unit without a configured app is refused", { timeout: 280_000 }, async () => {
+  const src = await uiSrc();
+  const BROKEN = (o: AgentCall) => w(o, "test/ui/u1.spec.ts", `import { test } from "@playwright/test";\nthis is not valid typescript(\n`);
+  script({ spec: SPEC, plan: UI_PLAN, "unit-test": BROKEN, "unit-code": APP_CODE, review: REVIEW_OK });
+  const bad = await runFeature({ src, task: UI_TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+  assert.equal(bad.status, "escalated");
+  assert.match(bad.reason!, /could not write failing tests/);
+  script({ spec: SPEC, plan: UI_PLAN, "unit-test": SPEC_OK, "unit-code": APP_CODE, review: REVIEW_OK });
+  const none = await runFeature({ src: await uiSrc(), task: TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+  assert.equal(none.status, "escalated");
+  assert.match(none.reason!, /task\.json has no "ui"/);
+  const badTask = await runFeature({ src: await uiSrc(), task: { ...TASK, ui: { command: "x", url: "https://example.com" } } as typeof TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+  assert.equal(badTask.status, "needs-human");
+});

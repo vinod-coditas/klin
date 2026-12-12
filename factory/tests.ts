@@ -1,5 +1,6 @@
 import { dockerRun } from "./sandbox.ts";
 import type { Snapshot } from "./fix.ts";
+import { runUi } from "./uitest.ts";
 
 // Parse top-level TAP results from `node --test --test-reporter=tap`.
 export function parseTap(out: string): { passed: string[]; failed: string[] } {
@@ -19,7 +20,9 @@ export function runTests(dir: string): { passed: string[]; failed: string[]; raw
     entrypoint: "node",
     args: ["--experimental-strip-types", "--test", "--test-reporter=tap", "test/*.test.ts"],
   });
-  return { ...parseTap(r.stdout), raw: r.stdout + r.stderr };
+  const node = { ...parseTap(r.stdout), raw: r.stdout + r.stderr };
+  const ui = runUi(dir); // browser specs in test/ui, when the task configured a UI: same lists, so red/green/regression treat them like any test
+  return { passed: [...node.passed, ...ui.passed], failed: [...node.failed, ...ui.failed], raw: node.raw + ui.raw };
 }
 
 // Two runs; a test whose result differs between them is flaky and excluded from later comparison.

@@ -17,7 +17,7 @@ export interface ChangePlan {
   restart?: boolean; reason?: string;
   obsoletes?: { test: string; why: string }[]; // existing, currently passing tests the change makes wrong
   rewrites?: string[]; // existing test files the tester may rewrite because of that (a human must approve)
-  units: { title: string; acceptance: string[]; dependsOn?: string[] }[];
+  units: { title: string; acceptance: string[]; dependsOn?: string[]; ui?: boolean }[];
 }
 
 export function validChangePlan(p: unknown, known: Set<string>, fileExists: (path: string) => boolean, maxUnits: number): string | undefined {
@@ -42,6 +42,7 @@ export function deltaUnits(changeId: string, plan: ChangePlan): Unit[] {
   const ids = plan.units.map((_, i) => `${changeId}u${i + 1}`);
   return plan.units.map((u, i) => ({
     id: ids[i], title: u.title.trim(), acceptance: u.acceptance, testFile: `test/${ids[i]}.test.ts`,
+    ...(u.ui === true ? { ui: true } : {}),
     ...(u.dependsOn?.length ? { dependsOn: u.dependsOn.filter((d) => ids.slice(0, i).includes(d)) } : {}),
     ...(plan.rewrites?.length ? { rewrites: plan.rewrites } : {}),
   }));

@@ -16,6 +16,7 @@ import type { Change } from "./inbox.ts";
 import { deltaUnits, describeChange, rollbackTo, validChangePlan } from "./change.ts";
 import type { ChangePlan } from "./change.ts";
 import { reviewGate, routerGate } from "./gate.ts";
+import { registerUi, UI_CONFIG, UI_ERROR, UI_SPECS, validUi, writeUiConfig } from "./uitest.ts";
 import { commitAll, GitError, prepareRepo, shipRun } from "./gitops.ts";
 import type { GitOpts, Repo, Shipped } from "./gitops.ts";
 import { writeMeta } from "./pr.ts";
@@ -27,7 +28,7 @@ import type { Snapshot } from "./fix.ts";
 import { audit, overBudget, readJson, recordReview, saveCopy, sonarStart, spent, step } from "./runtime.ts";
 import type { BaseCtx } from "./runtime.ts";
 
-export interface Unit { id: string; title: string; acceptance: string[]; testFile: string; dependsOn?: string[]; rewrites?: string[]; status?: "done" | "failed" }
+export interface Unit { id: string; title: string; acceptance: string[]; testFile: string; dependsOn?: string[]; rewrites?: string[]; ui?: boolean; status?: "done" | "failed" } // ui: behaviour a user sees in a browser, proved by a Playwright spec
 // One applied change request, kept in changes.json so a resumed run rebuilds the same unit list and the same approved-obsolete tests.
 interface AppliedChange { id: string; text: string; unitsAfter: Unit[]; obsolete: string[] }
 
@@ -37,6 +38,7 @@ export function validPlan(p: unknown, maxUnits: number): p is Unit[] {
   const seen = new Set<string>();
   for (const u of p as Unit[]) {
     if (!u.id || !u.title || !Array.isArray(u.acceptance) || !u.acceptance.length || !/^test\/[\w.-]+\.test\.ts$/.test(u.testFile ?? "")) return false;
+    if (u.ui !== undefined && typeof u.ui !== "boolean") return false;
     if (u.dependsOn !== undefined && (!Array.isArray(u.dependsOn) || u.dependsOn.some((d) => !seen.has(d)))) return false;
     if (seen.has(u.id)) return false;
     seen.add(u.id);
@@ -130,6 +132,9 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
 
   const c: BaseCtx = { work: resuming ? resolve(runDir, "work") : prepareWorkdir(src, runDir), runDir, models, task, usage: {}, practices: kind === "new-project" ? "" : loadPractices(src) + loadLessons(src) };
   if (rg.note) audit(c, { step: "router", note: rg.note });
+  // Browser tests: the task says how to start the app; the config is written (and re-written before every orchestrator test run) from that alone.
+  if (task.ui !== undefined && !validUi(task.ui)) return finish(c, "needs-human", 'task.json "ui" must be {"command": "<start the app>", "url": "http://localhost:<port>"}');
+  if (task.ui) { registerUi(c.work, task.ui); writeUiConfig(c.work, task.ui); audit(c, { step: "ui", command: task.ui.command, url: task.ui.url }); }
   const overBy = (): string | undefined => overBudget(c) ? `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})` : undefined;
   const revise = (what: string, fb: string) => `\n\nThe reviewer did not approve your previous ${what}. Revise it to address this feedback and write the file again:\n${fb}\n`;
   try {
@@ -459,7 +464,12 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
 
     // One unit: tests first (must fail), then code (must pass). Returns the reason to escalate, or undefined when the unit is done.
     const runUnit = (u: Unit): string | undefined => {
+      if (u.ui && !task.ui) return `unit ${u.id} needs a browser test, but task.json has no "ui": {"command", "url"} saying how to start the app`;
+      const uiHint = u.ui && task.ui ? `
+This unit is behaviour a user sees in a browser. Prove it with a real-browser Playwright spec at \`${UI_SPECS}/${u.id}.spec.ts\` (import { test, expect } from "@playwright/test"). The app is started for you (\`${task.ui.command}\`) and the baseURL is ${task.ui.url}, so use relative URLs like page.goto("/"). Assert on what a user sees, with role and text locators, not CSS internals. Run it with \`playwright test --config ${UI_CONFIG}\` (headless Chromium, no network). Add a node test in \`${u.testFile}\` only for pure logic.
+` : "";
       const uv = {
+        ui: uiHint,
         profile: vars.profile, unitId: u.id, unitTitle: u.title, acceptance: u.acceptance.map((a) => `- ${a}`).join("\n"), testFile: u.testFile,
         rewrites: u.rewrites?.length ? `\nYou may ALSO rewrite these existing test files, because an approved change request made some of their tests obsolete: ${u.rewrites.join(", ")}. Keep every test there that is still correct; change only what the change request invalidates.\n` : "",
       };
@@ -471,8 +481,9 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
         const pre = resolve(runDir, `pre-${u.id}-test`);
         saveCopy(c.work, pre); lastPre = pre;
         const s = step(c, kind, "unit-test", "tester", { ...uv, feedback: fbk && `\n${fbk}\n` }, (p, before) => p.startsWith("test/") && (!before.has(p) || (u.rewrites ?? []).includes(p)));
-        if (s.bad.length) { restore(pre, c.work, s.bad, []); fbk = `You changed files you may not touch: ${s.bad.join(", ")}. Only add ${u.testFile}${u.rewrites?.length ? ` (and rewrite ${u.rewrites.join(", ")})` : ""}.`; continue; }
+        if (s.bad.length) { restore(pre, c.work, s.bad, []); fbk = `You changed files you may not touch: ${s.bad.join(", ")}. Only add ${u.ui ? `${UI_SPECS}/${u.id}.spec.ts and ` : ""}${u.testFile}${u.rewrites?.length ? ` (and rewrite ${u.rewrites.join(", ")})` : ""}.`; continue; }
         const t = runTests(c.work);
+        if (t.failed.includes(UI_ERROR)) { fbk = `The browser tests could not run (the app did not start, or the spec has an error). Fix that first:\n${t.raw.slice(-1500)}`; continue; }
         const fresh = t.failed.filter((n) => !known.has(n) && !isE2e(n)); // acceptance tests are expected to be failing: they prove nothing about this unit
         const broke = [...known].filter((n) => !t.passed.includes(n));
         if (fresh.length && !broke.length) { red = true; u.status = undefined; audit(c, { step: "red", unit: u.id, failing: fresh }); }

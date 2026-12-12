@@ -9,7 +9,7 @@ Do this:
 1. Implement the smallest change that makes the tests in `{{testFile}}` pass without breaking any other test. Follow the existing code style and naming. Keep exports that other code uses.
 2. Do not edit, add or delete anything under `test/`.
 3. Run `node --experimental-strip-types --test test/*.test.ts` and make sure everything passes.
-{{feedback}}
+{{ui}}{{feedback}}
 Reply with one line: the files you changed.
 
 What the codebase looks like (generated, use it to match style and patterns):
