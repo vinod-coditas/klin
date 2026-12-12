@@ -801,7 +801,7 @@ test("app detection: package manager, install, start script and port come from t
   const api = detectApp(mk({ "package.json": pj({ scripts: { start: "node server.js", dev: "nodemon server.js" }, dependencies: { express: "4" } }) }));
   assert.deepEqual([api.install, api.ui!.command, api.ui!.url], ["npm install", "npm run start", "http://localhost:3000"]); // express: start, not the nodemon dev script
   const installed = mk({ "package.json": pj({ scripts: { start: "node s.js" }, dependencies: { express: "4" } }) }); mkdirSync(join(installed, "node_modules"));
-  assert.equal(detectApp(installed).install, undefined); // already installed: nothing to do
+  assert.equal(detectApp(installed).install, "npm install"); // a node_modules folder on the host proves nothing: the marker inside the dependency volume decides whether to skip
   const lib = detectApp(mk({ "package.json": pj({ scripts: { test: "x" }, dependencies: { lodash: "4" } }) }));
   assert.equal(lib.ui, undefined); assert.equal(lib.hasScript, undefined); assert.match(lib.notes.join(), /no dev\/start script/);
   assert.match(detectApp(mk({})).notes[0], /no package.json/);
@@ -880,8 +880,7 @@ test("a pnpm workspace whose root lists no dependencies still gets installed (lo
   const a = detectApp(mk({ "package.json": root, "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n', "pnpm-lock.yaml": "lockfileVersion: 9", "apps/api/package.json": '{"name":"api"}' }));
   assert.equal(a.install, "COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm install --frozen-lockfile");
   assert.equal(detectApp(mk({ "package.json": root, "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n' })).install, "COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm install"); // workspace file alone: pnpm, no lockfile to freeze
-  assert.equal(detectApp(mk({ "package.json": root, "pnpm-lock.yaml": "x", "node_modules/.keep": "" })).install, undefined); // already installed
-  assert.equal(detectApp(mk({ "package.json": JSON.stringify({ name: "x", scripts: { build: "tsc" } }) })).install, undefined); // nothing to install
+    assert.equal(detectApp(mk({ "package.json": JSON.stringify({ name: "x", scripts: { build: "tsc" } }) })).install, undefined); // nothing to install
 });
 
 test("snapshot skips node_modules at any depth and never follows symlinks (workspace layouts)", async () => {
@@ -899,4 +898,81 @@ test("egress wildcard: * allows any host, but only when asked for; the default l
   assert.equal(allowed("anything.example.test", ["tokens.example.test"]), false);
   assert.equal(allowed("anything.example.test", ["tokens.example.test", "*"]), true);
   assert.equal(allowed("anything.example.test", []), false);
+});
+
+test("watch lines: one short line per audit event, agents and orchestrator steps alike", async () => {
+  const { auditLine } = await import("./logs.ts");
+  assert.equal(auditLine({ ts: "2026-12-12T09:25:01.262Z", step: "agent-start", seq: 3, phase: "unit-code", agent: "coder" }), "09:25:01 #3 unit-code -> coder started");
+  assert.equal(auditLine({ ts: "2026-12-12T09:25:23.685Z", actor: "coder", step: "unit-code", agent: "coder", seq: 3, code: 0, seconds: 22.44 }), "09:25:23 #3 unit-code <- coder ok 22.4s");
+  assert.match(auditLine({ ts: "2026-12-12T09:25:34Z", actor: "orchestrator", step: "baseline", passed: 0, failed: [] }), /^09:25:34 baseline passed=0$/);
+});
+
+// ---- vitest + database + workspace support ----
+const wsFixture = () => {
+  const d = mkdtempSync(join(tmpdir(), "wsx-"));
+  const w = (f: string, c: string) => { mkdirSync(join(d, f, ".."), { recursive: true }); writeFileSync(join(d, f), c); };
+  w("package.json", JSON.stringify({ name: "demo", private: true, packageManager: "pnpm@10.1.0", scripts: { dev: "pnpm -r --parallel run dev", typecheck: "pnpm -r run typecheck", build: "pnpm -r run build", "db:migrate": "pnpm --filter api run db:migrate" } }));
+  w("pnpm-workspace.yaml", 'packages:\n  - "apps/*"\n  - "packages/*"\n'); w("pnpm-lock.yaml", "lockfileVersion: 9");
+  w("packages/shared/package.json", JSON.stringify({ name: "@demo/shared", scripts: { build: "tsc" }, dependencies: { zod: "3" } }));
+  w("apps/api/package.json", JSON.stringify({ name: "api", scripts: { dev: "tsx watch src/server.ts", test: "vitest run" }, dependencies: { fastify: "5", "@demo/shared": "workspace:*" }, devDependencies: { vitest: "4" } }));
+  w("apps/web/package.json", JSON.stringify({ name: "web", scripts: { dev: "vite" }, dependencies: { react: "19", "@demo/shared": "workspace:*" }, devDependencies: { vite: "7", vitest: "4" } }));
+  w("apps/api/src/test/a.test.ts", "x"); w("apps/web/src/test/b.test.tsx", "x");
+  w(".env.example", "DATABASE_URL=postgres://todo:todo@localhost:5432/todo_app\nJWT_SECRET=dev-secret\n# comment\nPORT=3001\nEMPTY=\n");
+  w("docker-compose.yml", "services:\n  db:\n    volumes:\n      - pgdata:/var/lib/postgresql/data\n      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro\n");
+  return d;
+};
+
+test("workspace: packages, package manager, vitest dirs, shared libs, env and database are read from the repo", async () => {
+  const { detectStack, writePrep, depsKey, writeDeps, stackVars, prep } = await import("./workspace.ts");
+  const d = wsFixture(), st = detectStack(d);
+  assert.equal(st.pm, "pnpm"); assert.equal(st.workspace, true);
+  assert.deepEqual(st.packages.map((p) => p.dir).sort(), ["apps/api", "apps/web", "packages/shared"]);
+  assert.deepEqual(st.vitest.sort(), ["apps/api", "apps/web"]);
+  assert.deepEqual(st.libs.map((l) => l.dir), ["packages/shared"]); // depended on via workspace:, has a build script
+  assert.equal(st.env.DATABASE_URL, "postgres://todo:todo@localhost:5432/todo_app"); assert.equal(st.env.EMPTY, undefined);
+  assert.deepEqual(st.db, { url: "postgres://todo:todo@localhost:5432/todo_app", init: "docker/init.sql" });
+  assert.equal(st.migrate, "pnpm run db:migrate");
+  writePrep(d, st);
+  const p = readFileSync(join(d, ".factory", "prep.sh"), "utf8");
+  assert.match(p, /export DATABASE_URL='postgres:\/\/todo:todo@localhost:5432\/todo_app'/);
+  assert.match(p, /factory-db start 'postgres:\/\/todo:todo@localhost:5432\/todo_app' 'docker\/init\.sql'/);
+  assert.match(p, /pnpm --filter '@demo\/shared' run build/); assert.match(p, /PREP_MODE:-libs/); assert.match(p, /"\$mode" = app/);
+  assert.equal(prep("full"), "PREP_MODE=full . ./.factory/prep.sh"); // sourced: the exports must reach the shell that runs the tests
+  const k1 = depsKey(d); assert.match(k1, /^[a-f0-9]{12}$/); assert.equal(depsKey(d), k1);
+  writeFileSync(join(d, "pnpm-lock.yaml"), "lockfileVersion: 9\nchanged"); assert.notEqual(depsKey(d), k1); // a new lockfile means new dependency volumes
+  writeDeps(d); assert.deepEqual(JSON.parse(readFileSync(join(d, ".factory", "deps.json"), "utf8")).dirs, [".", "apps/api", "apps/web", "packages/shared"]);
+  const v = stackVars(d); assert.match(v.testCmd, /vitest run/); assert.match(v.testPlace, /apps\/api\/src\/test\//);
+  const plain = mkdtempSync(join(tmpdir(), "plain-")); writeFileSync(join(plain, "package.json"), '{"name":"x"}');
+  assert.equal(stackVars(plain).testCmd, "`node --experimental-strip-types --test test/*.test.ts`"); // a plain node project keeps the old wording
+});
+
+test("vitest results become test names; a file that fails to load is one failed test", async () => {
+  const { parseVitest } = await import("./tests.ts");
+  const r = parseVitest(JSON.stringify({ testResults: [
+    { name: "/work/apps/api/src/test/a.test.ts", status: "passed", assertionResults: [{ fullName: "auth registers", status: "passed" }, { fullName: "auth rejects", status: "failed" }, { fullName: "todo", status: "pending" }] },
+    { name: "/work/apps/api/src/test/b.test.ts", status: "failed", assertionResults: [] },
+  ] }));
+  assert.deepEqual(r.passed, ["apps/api/src/test/a.test.ts › auth registers"]);
+  assert.deepEqual(r.failed, ["apps/api/src/test/a.test.ts › auth rejects", "apps/api/src/test/b.test.ts › (the test file failed to run)"]);
+  assert.deepEqual(parseVitest("not json"), { passed: [], failed: [] });
+});
+
+test("test paths: tests live wherever the project keeps them; locked for coders, open to testers", async () => {
+  const { isTestPath, isTestFile, phaseAllows } = await import("./guard.ts");
+  for (const p of ["test/a.test.ts", "apps/api/src/test/setup.ts", "src/__tests__/x.ts", "src/a.spec.tsx", "apps/web/src/Button.test.tsx"]) assert.equal(isTestPath(p), true, p);
+  for (const p of ["src/index.ts", "apps/api/src/routes/health.ts", "packages/shared/src/index.ts"]) assert.equal(isTestPath(p), false, p);
+  assert.equal(isTestFile("apps/api/src/test/u1.test.ts"), true); assert.equal(isTestFile("../x.test.ts"), false); assert.equal(isTestFile("/abs/x.test.ts"), false); assert.equal(isTestFile("src/x.ts"), false);
+  assert.equal(phaseAllows("unit-code", "apps/api/src/test/u1.test.ts"), false); assert.equal(phaseAllows("unit-code", "apps/api/src/routes/health.ts"), true);
+  assert.equal(phaseAllows("unit-test", "apps/api/src/test/u1.test.ts"), true); assert.equal(phaseAllows("unit-test", "apps/api/src/routes/health.ts"), false);
+});
+
+test("workspace app start and checks: web URL, env/database prep, shared packages built before the type check", async () => {
+  const { detectApp } = await import("./appdetect.ts");
+  const { projectChecks } = await import("./checks.ts");
+  const d = wsFixture(), det = detectApp(d);
+  assert.equal(det.ui?.url, "http://localhost:5173"); // the web app, not the API on 3001
+  assert.equal(det.ui?.command, "PREP_MODE=app . ./.factory/prep.sh && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm run dev");
+  assert.match(det.install ?? "", /corepack pnpm install --frozen-lockfile/);
+  const c = projectChecks(d, {});
+  assert.equal(c.typecheck, "PREP_MODE=libs . ./.factory/prep.sh && pnpm run typecheck"); assert.equal(c.build, "pnpm run build");
 });

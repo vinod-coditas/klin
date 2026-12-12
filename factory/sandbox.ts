@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
@@ -53,8 +53,43 @@ export function ensureEgress(): void {
 export class ChangeRequested extends Error { constructor() { super("a change request (--now) interrupted the running step"); } }
 const interrupted = (dir: string): boolean => existsSync(resolve(dir, "..", "inbox", "NOW")); // a run's work dir sits next to its inbox/
 
+// Progress on stderr (stdout is the result): a line when a container starts and ends, and a "still running" line every FACTORY_HEARTBEAT_SEC (30) seconds.
+// The orchestrator blocks while a container runs, so the heartbeat is a tiny helper process that prints on its own. FACTORY_QUIET=1 silences it.
+const quiet = (): boolean => !!process.env.FACTORY_QUIET || !!process.env.NODE_TEST_CONTEXT;
+const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "run";
+const HEARTBEAT = `const [label, name, every, ppid] = process.argv.slice(1), t0 = Date.now();
+setInterval(() => { try { process.kill(Number(ppid), 0); } catch { process.exit(0); }
+  const s = Math.round((Date.now() - t0) / 1000);
+  console.error("  ... " + label + " still running (" + Math.floor(s / 60) + "m" + String(s % 60).padStart(2, "0") + "s); live output: docker logs -f " + name); }, Number(every) * 1000);`;
+const startHeartbeat = (label: string, name: string): (() => void) => {
+  if (quiet()) return () => {};
+  const p = spawn(process.execPath, ["-e", HEARTBEAT, label, name, String(Number(process.env.FACTORY_HEARTBEAT_SEC) || 30), String(process.pid)], { stdio: ["ignore", "ignore", "inherit"] });
+  p.unref();
+  return () => { try { p.kill(); } catch { /* already gone */ } };
+};
+
+// Dependencies live in Docker volumes, not in the project folder (see depsKey in workspace.ts): .factory/deps.json names them, and every container of the run
+// mounts them over the project's node_modules folders. A new volume is root-owned, so it is created and handed to the sandbox user once.
+const ensured = new Set<string>();
+function depsMounts(dir: string): string[] {
+  let j: { key?: string; dirs?: unknown };
+  try { j = JSON.parse(readFileSync(resolve(dir, ".factory", "deps.json"), "utf8")); } catch { return []; }
+  if (!j.key || !/^[a-f0-9]{12}$/.test(j.key) || !Array.isArray(j.dirs)) return [];
+  const vols = (j.dirs as unknown[]).filter((d): d is string => typeof d === "string" && /^[\w./@-]+$/.test(d) && !d.includes("..") && !d.startsWith("/"))
+    .map((d) => ({ name: `factory-deps-${j.key}-${d === "." ? "root" : d.replace(/[^a-z0-9]+/gi, "-")}`, path: `/work/${d === "." ? "" : d + "/"}node_modules` }));
+  const fresh = vols.filter((v) => !ensured.has(v.name) && docker(["volume", "inspect", v.name]).status !== 0);
+  if (fresh.length) {
+    for (const v of fresh) docker(["volume", "create", v.name]);
+    const r = docker(["run", "--rm", "--user", "0", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--entrypoint", "chown", ...fresh.flatMap((v, i) => ["-v", `${v.name}:/v${i}`]), IMAGE, "10001:10001", ...fresh.map((_, i) => `/v${i}`)]);
+    if (r.status !== 0) throw new Error(`cannot prepare the dependency volumes: ${r.stderr.trim()}`);
+  }
+  vols.forEach((v) => ensured.add(v.name));
+  return vols.flatMap((v) => ["-v", `${v.name}:${v.path}`]);
+}
+
 export function dockerRun(opts: {
   dir: string; args: string[]; entrypoint?: string; timeoutMs?: number; env?: Record<string, string>; network?: "proxy" | "none";
+  label?: string; // what this container is doing, in words: shown in progress lines and used for the container name (docker ps)
   cache?: "rw"; // the install step may fill the shared package cache; every other run only reads it
   secretEnv?: string[]; // names of environment variables to pass through by NAME for this one run (a secret never goes on a command line)
 }): RunResult {
@@ -70,9 +105,11 @@ export function dockerRun(opts: {
     ...[...PASSTHROUGH_ENV, ...providerKeyNames(), ...(opts.secretEnv ?? [])].filter((n) => process.env[n]).flatMap((n) => ["-e", n]), // names only: the value never touches a command line
     ...Object.entries({ ...cacheEnv, ...opts.env, ...proxyEnv }).flatMap(([k, v]) => ["-e", `${k}=${v}`]), // non-secret values only
   ];
+  const label = opts.label ?? (opts.entrypoint ? `${opts.entrypoint} command` : "agent step");
+  const name = `factory-${slug(label)}-${Math.random().toString(36).slice(2, 6)}`;
   const args = [
-    "run", "--rm", "--label", `factory.workdir=${resolve(opts.dir)}`,
-    "-v", `${resolve(opts.dir)}:/work`, "-v", `${PKG_CACHE}:/cache${opts.cache ? "" : ":ro"}`,
+    "run", "--rm", "--name", name, "--label", `factory.workdir=${resolve(opts.dir)}`, "--label", `factory.step=${label}`,
+    "-v", `${resolve(opts.dir)}:/work`, ...depsMounts(opts.dir), "-v", `${PKG_CACHE}:/cache${opts.cache ? "" : ":ro"}`,
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--memory", "2g", "--pids-limit", "256",
     "--network", network === "proxy" ? NET : "none",
@@ -80,7 +117,14 @@ export function dockerRun(opts: {
     ...(opts.entrypoint ? ["--entrypoint", opts.entrypoint] : []),
     IMAGE, ...opts.args,
   ];
+  const t0 = Date.now();
+  if (!quiet()) console.error(`> ${label}  (container ${name})`);
+  const stop = startHeartbeat(label, name);
   const r = spawnSync("docker", args, { encoding: "utf8", timeout: opts.timeoutMs ?? 300_000, maxBuffer: 64 * 1024 * 1024 });
+  stop();
+  const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+  if (timedOut) docker(["rm", "-f", name]); // killing the docker client does not stop the container
+  if (!quiet()) { const s = Math.round((Date.now() - t0) / 100) / 10; console.error(timedOut ? `x ${label} timed out after ${s}s (container removed)` : (r.status ?? 1) === 0 ? `ok ${label} (${s}s)` : `x ${label} failed, exit ${r.status ?? 1} (${s}s)`); }
   if (interrupted(opts.dir)) throw new ChangeRequested(); // the container was killed by `amend --now`: its output is not trustworthy
   return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }

@@ -67,7 +67,7 @@ export function runAgent(o: AgentCall): AgentOut {
   const wait = Number(process.env.FACTORY_LLM_RETRY_WAIT_MS ?? 15_000);
   for (let attempt = 1; ; attempt++) {
     const r = dockerRun({
-      dir: o.dir,
+      dir: o.dir, label: `agent ${o.phase}`,
       env: { FACTORY_PHASE: o.phase, ...(cfg ? { OPENCODE_CONFIG_CONTENT: cfg, OPENCODE_DISABLE_MODELS_FETCH: "true" } : {}) }, // custom provider; the key itself goes in by name (see sandbox.ts)
       network: "proxy", // the model API is the only thing an agent may reach, via the allowlist proxy
       timeoutMs: o.timeoutMs ?? activeTimeoutMs(),

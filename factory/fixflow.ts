@@ -3,8 +3,10 @@ import { logsRoot } from "./logs.ts";
 import { basename, resolve } from "node:path";
 import { route } from "./router.ts";
 import { routerGate } from "./gate.ts";
-import { ALL, checkGate, describeFailed, projectChecks, runChecks, validChecks } from "./checks.ts";
+import { ALL, checkGate, describeFailed, fillBaseline, originalCopy, projectChecks, runChecks, validChecks } from "./checks.ts";
 import { prepareApp, realOps } from "./appdetect.ts";
+import { isTestPath } from "./guard.ts";
+import { stackVars, writePrep } from "./workspace.ts";
 import { GitError, prepareRepo, shipRun } from "./gitops.ts";
 import type { GitOpts, Repo, Shipped } from "./gitops.ts";
 import type { Task } from "./router.ts";
@@ -13,7 +15,7 @@ import { blocking, formatFindings, runReview } from "./review.ts";
 import { newFixState, canPatch, recordPatch, onVerifyFailed, regressionDiff } from "./fix.ts";
 import type { FixState, Hypothesis, Diff } from "./fix.ts";
 import { prepareWorkdir } from "./sandbox.ts";
-import { baseline, runTests } from "./tests.ts";
+import { baseline, lastRaw, runTests, TEST_ERROR } from "./tests.ts";
 import { emptyUsage, totalTokens, ProviderError } from "./agent.ts";
 import type { Usage } from "./agent.ts";
 import { snapshotFiles, changedPaths, restore } from "./files.ts";
@@ -84,18 +86,20 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
     writeFileSync(resolve(runDir, "result.json"), JSON.stringify(r, null, 2));
     return r;
   };
-  const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: knowledge(c.work) };
+  writePrep(c.work);
+  const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: knowledge(c.work), ...stackVars(c.work) };
 
   // Project checks (type check, lint, build, start): installed once, recorded before any change, so only what the fix breaks is blamed on it.
   if (opts.task.checks !== undefined && !validChecks(opts.task.checks)) return finish(c, "needs-human", 'task.json "checks" must look like {"install"?, "typecheck"?, "lint"?, "build"?: "<command>", "run"?: {"command", "url": "http://localhost:<port>"}}');
   const pa = prepareApp(opts.task, c.work, { resuming: false, ops: realOps(c, vars.profile), log: (e) => audit(c, e) }); // install + find out how to start it, before any baseline
   if (pa.error) return finish(c, "needs-human", pa.error);
   const pc = projectChecks(c.work, opts.task);
-  const baseChecks = runChecks(c.work, pc, ALL);
-  audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), results: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) });
+  const baseChecks: import("./checks.ts").CheckResult[] = []; // filled lazily: a check that fails after the patch is run on the untouched original
+  audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), when: "lazy: a failing check is compared with the original" });
 
   // 1. baseline
   c.state.baseline = baseline(c.work);
+  if (c.state.baseline.failed.includes(TEST_ERROR)) return finish(c, "needs-human", `the project's tests could not run in the sandbox (the shared packages did not build, the test database did not start, or the test runner crashed): ${lastRaw.replace(/\x1b\[[0-9;]*m/g, "").trim().slice(-400)}`);
   audit(c, { step: "baseline", passed: c.state.baseline.passed.length, failed: c.state.baseline.failed, flaky: c.state.baseline.flaky });
 
   // Sonar baseline (optional: if SonarQube is down the gate is skipped and the result says so)
@@ -119,10 +123,10 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
     if (overBudget(c)) return finish(c, "escalated", `token budget exceeded while reproducing (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`);
     const preRepro = resolve(runDir, "pre-repro");
     saveCopy(c.work, preRepro);
-    const s = step(c, "reproduce", "tester", { ...vars, feedback }, (p, before) => p.startsWith("test/") && !before.has(p));
+    const s = step(c, "reproduce", "tester", { ...vars, feedback }, (p, before) => isTestPath(p) && !before.has(p));
     if (s.bad.length) {
       restore(preRepro, c.work, s.bad, []);
-      feedback = `Your last attempt changed files you may not touch: ${s.bad.join(", ")}. Only add test/repro.test.ts.`;
+      feedback = `Your last attempt changed files you may not touch: ${s.bad.join(", ")}. Only add one new test file ${stackVars(c.work).testPlace}.`;
       continue;
     }
     const t = runTests(c.work);
@@ -183,7 +187,9 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
       const newSonar = afterSonar.filter((i) => diff.newSonarIssues.includes(i.key)).map((i) => `${i.rule} ${i.where} ${i.message}`);
       let checkFail = "";
       if (diff.ok) { // only worth the time once the tests say the fix works
-        const now = runChecks(c.work, pc, ALL), g = checkGate(baseChecks, now);
+        const now = runChecks(c.work, pc, ALL);
+        if (fillBaseline(baseChecks, now, pc, () => originalCopy(opts.src, c.runDir))) audit(c, { step: "checks-baseline", compared: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) });
+        const g = checkGate(baseChecks, now);
         audit(c, { step: "checks", results: now.map((r) => ({ name: r.name, ok: r.ok, seconds: r.seconds })), failed: g.failed.map((r) => r.name), alreadyFailing: g.preexisting.map((r) => r.name) });
         checkFail = g.failed.length ? describeFailed(g.failed) : "";
       }
@@ -220,7 +226,7 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
     }
     if (newSonar.length) c.state.hypotheses.find((x) => x.id === h.id)!.evidence += `\nsonar: ${newSonar.join("; ")}`;
     onVerifyFailed(c.state, p.bad.length ? `patch touched forbidden files: ${p.bad.join(", ")}` : v.checkFail ? `project checks failed after the patch:\n${v.checkFail}` : `newly failing: ${diff.newlyFailing.join(", ") || "none"}; repro passes: ${diff.reproPasses}`);
-    restore(preDir, c.work, p.changed, ["test/"]);
+    restore(preDir, c.work, p.changed.filter((f) => !isTestPath(f)), []);
   }
   return finish(c, "escalated", `no verified fix after ${c.state.cycles} cycles; rejected: ${c.state.hypotheses.map((h) => h.cause).join(" | ")}`);
   } catch (e) {

@@ -7,8 +7,8 @@ A reviewer found these problems in your change:
 
 Do this:
 1. Fix each finding in the source code with the smallest change. If a finding is wrong, leave the code and say why in your reply.
-2. Do not edit, add or delete anything under `test/`. The tests must keep passing unchanged.
-3. Run `node --experimental-strip-types --test test/*.test.ts` and make sure everything passes.
+2. Do not edit, add or delete anything in a test file or test folder. The tests must keep passing unchanged.
+3. Run {{testCmd}} and make sure everything passes.
 
 Reply with one line: the files you changed.
 

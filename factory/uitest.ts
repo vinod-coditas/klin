@@ -75,7 +75,7 @@ export function runUi(dir: string): { passed: string[]; failed: string[]; raw: s
   if (!ui || !hasUiSpecs(dir)) return { passed: [], failed: [], raw: "" };
   writeUiConfig(dir, ui);
   rmSync(resolve(dir, RESULTS), { recursive: true, force: true });
-  const r = dockerRun({ dir, entrypoint: "sh", args: ["-c", SCRIPT], timeoutMs: 300_000 });
+  const r = dockerRun({ dir, entrypoint: "sh", args: ["-c", SCRIPT], timeoutMs: 300_000, label: "browser tests" });
   const raw = `${r.stdout}${r.stderr}`;
   let rep: { suites?: PwSuite[] } | undefined;
   try { rep = JSON.parse(readFileSync(resolve(dir, REPORT), "utf8")); } catch { /* no report: the run itself failed */ }

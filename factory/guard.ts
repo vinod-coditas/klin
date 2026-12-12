@@ -10,26 +10,31 @@ const DENY_SHELL: [RegExp, string][] = [
   [/(^|\s)(\.\.\/){2,}/, "paths escaping the workspace are not allowed"],
 ];
 
+// A test file or test folder, wherever the project keeps them: test/, src/test/, __tests__/, or *.test.* / *.spec.*. Locked for coders, open to testers.
+export const isTestPath = (p: string): boolean => /(^|\/)(test|tests|__tests__)\//.test(p) || /\.(test|spec)\.[cm]?[tj]sx?$/.test(p);
+// A path a planner may name as a unit's test file: relative, inside the project, a *.test.* file.
+export const isTestFile = (p: unknown): p is string => typeof p === "string" && p.length <= 200 && /^[\w@.-]+(\/[\w@.-]+)*$/.test(p) && !p.split("/").includes("..") && /\.test\.[cm]?[tj]sx?$/.test(p);
+
 const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\/work\//, "").replace(/^\.\//, "");
 
 // phase -> which paths an edit may touch
 const EDIT_RULES: Record<string, (p: string) => boolean> = {
-  reproduce: (p) => p.startsWith("test/"),
+  reproduce: isTestPath,
   hypothesize: (p) => p.startsWith(".factory/"),
   "test-hypotheses": (p) => p.startsWith(".factory/"),
-  patch: (p) => !p.startsWith("test/"),
+  patch: (p) => !isTestPath(p),
   // feature workflow
   spec: (p) => p.startsWith(".factory/"),
   plan: (p) => p.startsWith(".factory/"),
   "chore-plan": (p) => p.startsWith(".factory/"),
   "change-plan": (p) => p.startsWith(".factory/"),
   "app-probe": (p) => p === ".factory/app.json",
-  chore: (p) => !p.startsWith("test/"),
+  chore: (p) => !isTestPath(p),
   architecture: (p) => p.startsWith(".factory/"),
   "e2e-test": (p) => p.startsWith("test/"),
-  "unit-test": (p) => p.startsWith("test/"),
-  "unit-code": (p) => !p.startsWith("test/"),
-  "review-fix": (p) => !p.startsWith("test/"),
+  "unit-test": isTestPath,
+  "unit-code": (p) => !isTestPath(p),
+  "review-fix": (p) => !isTestPath(p),
   review: (p) => p === ".factory/review.json",
   // read-only steps
   classify: () => false,

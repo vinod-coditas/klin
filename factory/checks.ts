@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { dockerRun } from "./sandbox.ts";
 import type { Task } from "./router.ts";
+import { detectStack, prep, writeDeps, writePrep } from "./workspace.ts";
 
 // Project checks beyond the tests: install, type check, lint, build, and "does the project actually start". They run in the sandbox
 // container like everything else (no network, except install, which goes through the egress proxy). The commands come from task.json
@@ -28,10 +29,13 @@ export function projectChecks(work: string, task: Pick<Task, "checks" | "ui">): 
   try {
     const pkg = JSON.parse(readFileSync(resolve(work, "package.json"), "utf8")) as { scripts?: Record<string, string> };
     const s = pkg.scripts ?? {};
-    if (s.typecheck) out.typecheck = "npm run typecheck --silent";
-    else if (existsSync(resolve(work, "tsconfig.json")) && existsSync(resolve(work, "node_modules", ".bin", "tsc"))) out.typecheck = "node_modules/.bin/tsc --noEmit";
-    if (s.lint) out.lint = "npm run lint --silent";
-    if (s.build) out.build = "npm run build --silent";
+    // the repo's own package manager; a workspace's shared packages are built first (the prep step), or nothing that imports them type-checks
+    const st = detectStack(work); writePrep(work, st);
+    const run = (n: string) => st.pm === "npm" ? `npm run ${n} --silent` : `${st.pm} run ${n}`, libs = st.libs.length ? `${prep("libs")} && ` : "";
+    if (s.typecheck) out.typecheck = libs + run("typecheck");
+    else if (existsSync(resolve(work, "tsconfig.json")) && "typescript" in { ...(pkg as { dependencies?: object; devDependencies?: object }).dependencies, ...(pkg as { devDependencies?: object }).devDependencies }) out.typecheck = "npx --no-install tsc --noEmit";
+    if (s.lint) out.lint = libs + run("lint");
+    if (s.build) out.build = run("build");
   } catch { /* no package.json: nothing to detect */ }
   const t = task.checks ?? {};
   for (const k of ["install", "typecheck", "lint", "build"] as const) if (t[k] !== undefined) { if (t[k]) out[k] = t[k]; else delete out[k]; }
@@ -59,8 +63,8 @@ export function runCheck(dir: string, name: CheckName, cfg: ChecksConfig): Check
   if (!cmd) return undefined;
   const t0 = Date.now();
   const r = name === "run"
-    ? dockerRun({ dir, entrypoint: "sh", args: ["-c", RUN_SCRIPT], env: { CHECK_CMD: cmd, CHECK_URL: cfg.run!.url }, timeoutMs: timeout() })
-    : dockerRun({ dir, entrypoint: "sh", args: ["-c", cmd], timeoutMs: timeout() });
+    ? dockerRun({ dir, entrypoint: "sh", args: ["-c", RUN_SCRIPT], env: { CHECK_CMD: cmd, CHECK_URL: cfg.run!.url }, timeoutMs: timeout(), label: "check run (start the app)" })
+    : dockerRun({ dir, entrypoint: "sh", args: ["-c", cmd], timeoutMs: timeout(), label: `check ${name}` });
   return { name, command: cmd, ok: r.code === 0, seconds: Math.round((Date.now() - t0) / 100) / 10, output: tail(r.stdout + r.stderr) };
 }
 export const runChecks = (dir: string, cfg: ChecksConfig, names: CheckName[]): CheckResult[] =>
@@ -79,13 +83,32 @@ export function registryHosts(dir: string): string[] {
 }
 export function installScript(dir: string, cmd: string, token = !!process.env.FACTORY_NPM_TOKEN): string {
   const regs = token ? registryHosts(dir) : [];
-  if (!regs.length) return cmd;
   const lines = regs.map((h) => `//${h.endsWith("/") ? h : h + "/"}:_authToken=\${FACTORY_NPM_TOKEN}`);
-  return `printf '%s\\n' ${lines.map((l) => "'" + l + "'").join(" ")} >> "$HOME/.npmrc" && ${cmd}`;
+  const inner = regs.length ? `printf '%s\\n' ${lines.map((l) => "'" + l + "'").join(" ")} >> "$HOME/.npmrc" && ${cmd}` : cmd;
+  // Dependencies sit in volumes keyed by the lockfile: when the marker is there, the same lockfile was installed before and nothing is downloaded or linked.
+  return existsSync(resolve(dir, ".factory", "deps.json")) ? `if [ -f node_modules/.factory-ok ]; then echo "dependencies reused (same lockfile as an earlier run)"; else ${inner} && touch node_modules/.factory-ok; fi` : inner;
 }
 export function runInstall(dir: string, cmd: string): { ok: boolean; output: string } {
-  const r = dockerRun({ dir, entrypoint: "sh", args: ["-c", installScript(dir, cmd)], network: "proxy", timeoutMs: 600_000, cache: "rw", secretEnv: ["FACTORY_NPM_TOKEN"] });
+  const r = dockerRun({ dir, entrypoint: "sh", args: ["-c", installScript(dir, cmd)], network: "proxy", timeoutMs: 600_000, cache: "rw", label: "install dependencies", secretEnv: ["FACTORY_NPM_TOKEN"] });
   return { ok: r.code === 0, output: tail(r.stdout + r.stderr) };
+}
+
+// Checks run AFTER the changes. Only a check that fails then is run on the untouched original, to tell "already broken" from "broken by this run": a
+// healthy project never pays for an upfront baseline. The original is copied once, on demand (no .git, node_modules or harness); its dependencies come from
+// the same Docker volumes, because the lockfile is the same.
+export function originalCopy(src: string, runDir: string): string {
+  const dest = resolve(runDir, "orig");
+  if (!existsSync(dest)) {
+    cpSync(src, dest, { recursive: true, filter: (p) => !/(^|[\\/])(\.git|node_modules|\.factory|\.opencode)([\\/]|$)/.test(p.slice(src.length)) });
+    writeDeps(dest); writePrep(dest);
+  }
+  return dest;
+}
+// Adds to `base` the original's result for every check that just failed and has none yet. Returns true when it added something (so it can be saved).
+export function fillBaseline(base: CheckResult[], now: CheckResult[], cfg: ChecksConfig, orig: () => string): boolean {
+  let added = false;
+  for (const n of now) if (!n.ok && !base.some((b) => b.name === n.name)) { const r = runCheck(orig(), n.name, cfg); if (r) { base.push(r); added = true; } }
+  return added;
 }
 
 // A check that passed at the start must still pass. One that was already failing is reported, not blamed on this run, unless `strict`

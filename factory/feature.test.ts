@@ -739,6 +739,8 @@ test("checks: a failing build blocks the final gate; a check that was already fa
   const ok = await runFeature({ src: old, task: { ...TASK, checks: { lint: "node lint.mjs" } }, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
   assert.equal(ok.status, "done", ok.reason);
   assert.match(readFileSync(`${ok.runDir}/audit.jsonl`, "utf8"), /"alreadyFailing":\["lint"\]/);
+  assert.match(readFileSync(`${ok.runDir}/audit.jsonl`, "utf8"), /"step":"checks-baseline"[^\n]*"compared":\[\{"name":"lint","ok":false\}\]/); // the original was checked only because lint failed after the change
+  assert.doesNotMatch(readFileSync(`${ok.runDir}/audit.jsonl`, "utf8"), /"step":"checks-baseline"[^\n]*"results"/); // and nothing was run upfront
 });
 
 test("checks: the project is actually started; an app that never answers fails the run check", async () => {
