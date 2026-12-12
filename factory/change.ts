@@ -1,5 +1,6 @@
 import { cpSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
+import { isTestFile } from "./guard.ts";
 import type { Unit } from "./featureflow.ts";
 
 // Pure pieces of change-request handling (the orchestration is in featureflow.ts).
@@ -17,7 +18,7 @@ export interface ChangePlan {
   restart?: boolean; reason?: string;
   obsoletes?: { test: string; why: string }[]; // existing, currently passing tests the change makes wrong
   rewrites?: string[]; // existing test files the tester may rewrite because of that (a human must approve)
-  units: { title: string; acceptance: string[]; dependsOn?: string[]; ui?: boolean }[];
+  units: { title: string; acceptance: string[]; dependsOn?: string[]; ui?: boolean; testDir?: string }[]; // testDir: the package's existing test folder (workspaces only)
 }
 
 export function validChangePlan(p: unknown, known: Set<string>, fileExists: (path: string) => boolean, maxUnits: number): string | undefined {
@@ -31,7 +32,7 @@ export function validChangePlan(p: unknown, known: Set<string>, fileExists: (pat
     if (!o || typeof o.test !== "string" || typeof o.why !== "string" || !o.why.trim()) return "every obsolete test needs `test` and `why`";
     if (!known.has(o.test)) return `obsolete test "${o.test}" is not a currently passing test; use the exact name from the list`;
   }
-  for (const f of rw) if (typeof f !== "string" || !/^test\/[\w.-]+\.test\.ts$/.test(f) || !fileExists(f)) return `rewrite target "${f}" must be an existing test/<name>.test.ts file`;
+  for (const f of rw) if (typeof f !== "string" || !isTestFile(f) || !fileExists(f)) return `rewrite target "${f}" must be an existing test file (*.test.ts)`;
   if ((ob.length || rw.length) && !(ob.length && rw.length)) return "obsoletes and rewrites go together: name the tests that become wrong and the files that must change";
   if (rw.length && !c.units.length) return "rewriting tests needs at least one unit to carry the new behaviour";
   return undefined;
@@ -41,7 +42,7 @@ export function validChangePlan(p: unknown, known: Set<string>, fileExists: (pat
 export function deltaUnits(changeId: string, plan: ChangePlan): Unit[] {
   const ids = plan.units.map((_, i) => `${changeId}u${i + 1}`);
   return plan.units.map((u, i) => ({
-    id: ids[i], title: u.title.trim(), acceptance: u.acceptance, testFile: `test/${ids[i]}.test.ts`,
+    id: ids[i], title: u.title.trim(), acceptance: u.acceptance, testFile: `${u.testDir && isTestFile(`${u.testDir}/x.test.ts`) ? u.testDir : "test"}/${ids[i]}.test.ts`,
     ...(u.ui === true ? { ui: true } : {}),
     ...(u.dependsOn?.length ? { dependsOn: u.dependsOn.filter((d) => ids.slice(0, i).includes(d)) } : {}),
     ...(plan.rewrites?.length ? { rewrites: plan.rewrites } : {}),

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { autoPushOn } from "./gitops.ts";
 // Secrets and settings (FACTORY_LLM_API_KEY, FACTORY_GIT_TOKEN, FACTORY_REPORT_URL, FACTORY_REPORT_TOKEN, ...) may live in a .env file at the factory root.
 // It is gitignored, and a variable already set in the shell wins over the file.
@@ -56,6 +57,18 @@ if (cmd === "log" && arg) { // what the factory did in a run, in time order; --d
   const { timeline } = await import("./logs.ts");
   console.log(timeline(arg, { detail: process.argv.includes("--detail") }));
   process.exit(0);
+}
+if (cmd === "watch" && arg) { // follow a run live from a second terminal: every audit event as it happens, until the run writes result.json (Ctrl+C to leave)
+  const { auditLine } = await import("./logs.ts");
+  const { existsSync, readFileSync } = await import("node:fs");
+  const file = resolve(arg, "audit.jsonl"), done = resolve(arg, "result.json");
+  let seen = 0;
+  for (;;) {
+    const lines = existsSync(file) ? readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean) : [];
+    for (const l of lines.slice(seen)) { try { console.log(auditLine(JSON.parse(l))); } catch { /* partial line: read again next time */ break; } seen++; }
+    if (existsSync(done) && seen >= lines.length) { console.log("-- run finished: " + (JSON.parse(readFileSync(done, "utf8")).status ?? "")); process.exit(0); }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
 }
 if (cmd === "clone" && arg) { // clone (or fast-forward) a private repo into git-repos/<name>; credentials come from your git setup, never from the URL
   const { cloneRepo, GitError } = await import("./gitops.ts");
@@ -229,5 +242,5 @@ if (cmd === "eval") {
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
-console.error("usage: factory <doctor | run <problem + repo url> [--auto] [--push|--no-push] [--branch=<b>] | log <runDir> [--detail] | clone <url> [--into=<dir>] | push <runDir> | report [--run=<runDir>] [--dry-run] | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
+console.error("usage: factory <doctor | run <problem + repo url> [--auto] [--push|--no-push] [--branch=<b>] | log <runDir> [--detail] | watch <runDir> | clone <url> [--into=<dir>] | push <runDir> | report [--run=<runDir>] [--dry-run] | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
 process.exit(2);

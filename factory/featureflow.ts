@@ -4,11 +4,13 @@ import { basename, resolve } from "node:path";
 import { route, approvals } from "./router.ts";
 import type { Task } from "./router.ts";
 import { loadModels } from "./models.ts";
-import { ChangeRequested, prepareWorkdir } from "./sandbox.ts";
-import { baseline, runTests } from "./tests.ts";
+import { ChangeRequested, dockerRun, prepareWorkdir } from "./sandbox.ts";
+import { baseline, lastRaw, runTests, TEST_ERROR } from "./tests.ts";
 import { addUsage, emptyUsage, totalTokens, ProviderError } from "./agent.ts";
 import type { Usage } from "./agent.ts";
 import { restore } from "./files.ts";
+import { isTestFile, isTestPath } from "./guard.ts";
+import { detectStack, stackVars, writePrep } from "./workspace.ts";
 import { analyze, setup as sonarSetup, sonarUp } from "./sonar.ts";
 import { ask, choose } from "./human.ts";
 import { clearUrgent, pendingChanges, settle } from "./inbox.ts";
@@ -23,7 +25,7 @@ import { registerUi, UI_CONFIG, UI_ERROR, UI_SPECS, validUi, writeUiConfig } fro
 import { commitAll, GitError, prepareRepo, shipRun } from "./gitops.ts";
 import type { GitOpts, Repo, Shipped } from "./gitops.ts";
 import { writeMeta } from "./pr.ts";
-import { uiDocs, uiPackage } from "./stack.ts";
+import { uiPackage } from "./stack.ts";
 import { loadPractices } from "./practices.ts";
 import { loadLessons, recordLessons } from "./lessons.ts";
 import { knowledge } from "./codekb.ts";
@@ -41,7 +43,7 @@ export function validPlan(p: unknown, maxUnits: number): p is Unit[] {
   if (!Array.isArray(p) || p.length < 1 || p.length > maxUnits) return false;
   const seen = new Set<string>();
   for (const u of p as Unit[]) {
-    if (!u.id || !u.title || !Array.isArray(u.acceptance) || !u.acceptance.length || !/^test\/[\w.-]+\.test\.ts$/.test(u.testFile ?? "")) return false;
+    if (!u.id || !u.title || !Array.isArray(u.acceptance) || !u.acceptance.length || !isTestFile(u.testFile)) return false;
     if (u.ui !== undefined && typeof u.ui !== "boolean") return false;
     if (u.dependsOn !== undefined && (!Array.isArray(u.dependsOn) || u.dependsOn.some((d) => !seen.has(d)))) return false;
     if (seen.has(u.id)) return false;
@@ -166,13 +168,18 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       writeFileSync(resolve(runDir, "result.json"), JSON.stringify(r, null, 2));
       return r;
     };
-    const vars = { title: task.title, body: task.body ?? "", profile: knowledge(c.work) };
+    writePrep(c.work); // .factory/prep.sh: env, database, shared-package builds (read by the test and check commands)
+    const vars = { title: task.title, body: task.body ?? "", profile: knowledge(c.work), ...stackVars(c.work) };
     // The factory works out how to install and start the project itself (see appdetect.ts); explicit task.json / factory.json settings win.
     // Before the baseline: the project's own tests need its dependencies.
     if (kind !== "new-project") {
       const pa = prepareApp(task, c.work, { resuming, ops: realOps(c, vars.profile), log: (e) => audit(c, e) });
       if (pa.error) return finish(c, "needs-human", pa.error);
-      const ui = uiPackage(c.work); if (ui && !resuming) audit(c, { step: "ui-package", name: ui, docs: uiDocs(c.work, ui) ?? "not found in node_modules (install may have skipped it)" });
+      const ui = uiPackage(c.work);
+      if (ui && !resuming && /^[\w@./-]+$/.test(ui)) { // node_modules lives in a Docker volume now, so the docs are looked for in there
+        const f = dockerRun({ dir: c.work, entrypoint: "sh", args: ["-c", `find /work -maxdepth 5 -path "*/node_modules/${ui}/agents" -print -quit`], label: "find the UI package docs" });
+        audit(c, { step: "ui-package", name: ui, docs: f.stdout.trim().replace("/work/", "") || "not found in node_modules (the private package may not have installed)" });
+      }
       if (!resuming) writeMeta(runDir, { kind, src: resolve(src), task, git: opts.git }); // the detected start command is part of the run's record
     }
     if (task.ui) { registerUi(c.work, task.ui); writeUiConfig(c.work, task.ui); audit(c, { step: "ui", command: task.ui.command, url: task.ui.url }); }
@@ -181,6 +188,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     const saved = resuming ? readJson<Snapshot>(baseFile) : undefined;
     if (resuming && !saved) throw new Error(`cannot resume: ${baseFile} is missing (the run stopped before its baseline was recorded; start a new run)`);
     const base = saved ?? baseline(c.work);
+    if (!saved && base.failed.includes(TEST_ERROR)) { audit(c, { step: "tests-error", output: lastRaw.slice(-1500) }); return finish(c, "needs-human", `the project's tests could not run in the sandbox (the shared packages did not build, the test database did not start, or the test runner crashed): ${lastRaw.replace(/\x1b\[[0-9;]*m/g, "").trim().slice(-400)}`); }
     if (!resuming) audit(c, { step: "baseline", passed: base.passed.length, failed: base.failed, flaky: base.flaky });
     if (base.failed.length) return finish(c, "needs-human", `baseline is not green (${base.failed.length} failing); a feature needs a clean start`);
     const sonarKey = `${kind}-${runDir.split(/[\\/]/).pop()}`;
@@ -399,7 +407,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     let via = "planner";
     if (resuming && did("plan")) { const p = readJson<Unit[]>(resolve(c.work, ".factory", "plan.json")); if (validPlan(p, maxUnits)) { units = p; via = "earlier attempt of this run"; } }
     // adaptive depth: a small feature whose spec already lists its criteria needs no planner call; one unit carries them all
-    if (kind === "feature" && rt.size === "S") {
+    if (kind === "feature" && rt.size === "S" && !detectStack(c.work).vitest.length) { // a workspace needs the planner: only it picks the package the test belongs to
       const crit = criteriaFrom(specText);
       if (crit.length >= 1 && crit.length <= 8) { units = [{ id: "u1", title: task.title.slice(0, 80), acceptance: crit, testFile: "test/u1.test.ts" }]; via = "spec (small task: planner skipped)"; }
     }
@@ -408,7 +416,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
         step(c, kind, "plan", "planner", { ...vars, feedback });
         const p = readJson<Unit[]>(resolve(c.work, ".factory", "plan.json"));
         const ok = validPlan(p, maxUnits);
-        if (ok) units = p!; else feedback = `Your last plan.json was missing or invalid. Write a JSON array of 1-${maxUnits} units with id, title, acceptance[] and testFile (test/<id>.test.ts).`;
+        if (ok) units = p!; else feedback = `Your last plan.json was missing or invalid. Write a JSON array of 1-${maxUnits} units with id, title, acceptance[] and testFile (${stackVars(c.work).testFileRule}).`;
       }
     };
     planLoop();
@@ -498,7 +506,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
 This unit is behaviour a user sees in a browser. Prove it with a real-browser Playwright spec at \`${UI_SPECS}/${u.id}.spec.ts\` (import { test, expect } from "@playwright/test"). The app is started for you (\`${task.ui.command}\`) and the baseURL is ${task.ui.url}, so use relative URLs like page.goto("/"). Assert on what a user sees, with role and text locators, not CSS internals. Run it with \`playwright test --config ${UI_CONFIG}\` (headless Chromium, no network). Add a node test in \`${u.testFile}\` only for pure logic.
 ` : "";
       const uv = {
-        ui: uiHint,
+        ui: uiHint, ...stackVars(c.work),
         profile: vars.profile, unitId: u.id, unitTitle: u.title, acceptance: u.acceptance.map((a) => `- ${a}`).join("\n"), testFile: u.testFile,
         rewrites: u.rewrites?.length ? `\nYou may ALSO rewrite these existing test files, because an approved change request made some of their tests obsolete: ${u.rewrites.join(", ")}. Keep every test there that is still correct; change only what the change request invalidates.\n` : "",
       };
@@ -509,9 +517,10 @@ This unit is behaviour a user sees in a browser. Prove it with a real-browser Pl
         const o = overBy(); if (o) return o;
         const pre = resolve(runDir, `pre-${u.id}-test`);
         saveCopy(c.work, pre); lastPre = pre;
-        const s = step(c, kind, "unit-test", "tester", { ...uv, feedback: fbk && `\n${fbk}\n` }, (p, before) => p.startsWith("test/") && (!before.has(p) || (u.rewrites ?? []).includes(p)));
+        const s = step(c, kind, "unit-test", "tester", { ...uv, feedback: fbk && `\n${fbk}\n` }, (p, before) => isTestPath(p) && (!before.has(p) || (u.rewrites ?? []).includes(p)));
         if (s.bad.length) { restore(pre, c.work, s.bad, []); fbk = `You changed files you may not touch: ${s.bad.join(", ")}. Only add ${u.ui ? `${UI_SPECS}/${u.id}.spec.ts and ` : ""}${u.testFile}${u.rewrites?.length ? ` (and rewrite ${u.rewrites.join(", ")})` : ""}.`; continue; }
         const t = runTests(c.work);
+        if (t.failed.includes(TEST_ERROR)) { fbk = `The tests could not run (setup failed, or the test runner crashed). Fix that first:\n${t.raw.slice(-1500)}`; continue; }
         if (t.failed.includes(UI_ERROR)) { fbk = `The browser tests could not run (the app did not start, or the spec has an error). Fix that first:\n${t.raw.slice(-1500)}`; continue; }
         const fresh = t.failed.filter((n) => !known.has(n) && !isE2e(n)); // acceptance tests are expected to be failing: they prove nothing about this unit
         const broke = [...known].filter((n) => !t.passed.includes(n));

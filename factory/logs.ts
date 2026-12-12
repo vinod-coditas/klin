@@ -65,6 +65,16 @@ const readLines = (p: string) => (existsSync(p) ? readFileSync(p, "utf8").split(
 const t = (ts?: string) => (ts ? ts.slice(11, 19) : "        ");
 
 // Readable timeline of a whole run: orchestrator decisions and agent steps in time order. detail=true adds each agent's tool calls.
+// One audit event as one short line (shared by `factory watch`).
+export function auditLine(e: Record<string, any>): string {
+  const t = String(e.ts ?? "").slice(11, 19);
+  if (e.step === "agent-start") return `${t} #${e.seq} ${e.phase} -> ${e.agent} started`;
+  if (e.agent) return `${t} #${e.seq ?? "?"} ${e.step} <- ${e.agent} ${e.code ? "exit " + e.code : "ok"} ${Math.round((e.seconds ?? 0) * 10) / 10}s${e.providerError ? " PROVIDER ERROR " + e.providerError : ""}`;
+  const { ts, actor, step, ...rest } = e;
+  const keep = Object.entries(rest).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${k}=${(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, 100)}`);
+  return `${t} ${step}${keep.length ? " " + keep.join(" ") : ""}`;
+}
+
 export function timeline(runDir: string, o: { detail?: boolean } = {}): string {
   const lines: string[] = [];
   const meta = (() => { try { return JSON.parse(readFileSync(resolve(runDir, "run.json"), "utf8")); } catch { return undefined; } })();

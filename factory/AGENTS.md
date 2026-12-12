@@ -10,6 +10,16 @@ Loaded when working inside `factory/`. The root `AGENTS.md` stays short and poin
 - `FACTORY_EGRESS_ALLOW` (comma/space-separated host names, leading dot = subdomains) adds hosts to `egress.json` for this machine only; the value `*` allows any HTTPS host (port 443; connections are still logged; `doctor` warns), an opt-in for when the allowlist gets in the way. `FACTORY_NPM_TOKEN` is the token for the registries the project's own `.npmrc` names (https only): the install container writes a `~/.npmrc` that refers to `${FACTORY_NPM_TOKEN}`, so it is in no project file, command line or log, and agent containers never get it.
 - A docs site behind a browser sign-in cannot be read by agents; if the package ships its docs (for example under `node_modules/<pkg>/agents/`), they are read from there after install.
 
+## Progress while a run works
+- Every container prints `> <what it does> (container factory-<step>-<id>)` on stderr when it starts, a "still running (Nm SSs)" line every 30 s (`FACTORY_HEARTBEAT_SEC`), and `ok|x <step> (Ns)` when it ends. `FACTORY_QUIET=1` silences it; stdout stays the JSON result. Containers are named after their step and labelled `factory.step`, so `docker ps` is readable and `docker logs -f <name>` follows one live. A container that hits its time limit is removed.
+- `factory watch <runDir>` (second terminal) prints every audit event as it happens, until the run writes result.json.
+
+## Dependencies, tests and the database (read from the repo, nothing to configure)
+- `node_modules` is not in the project folder: one Docker volume per package dir (`factory-deps-<hash>-<dir>`), named by a hash of the lockfile and package.json files, mounted over `node_modules` in every container of the run. The first install of a lockfile fills them; later runs find `.factory-ok` in the volume and skip the install (about 1 s). Clear them with `docker volume rm $(docker volume ls -q -f name=factory-deps)`.
+- Tests: node's built-in runner in `test/` as before, or vitest (any package that depends on it, in a pnpm/npm/yarn workspace or alone; tests live where the package keeps them). Results are named `<file> › <test>`; a test file that fails to load counts as one failed test. Jest is not supported.
+- `.factory/prep.sh` (rewritten before every run, sourced as `PREP_MODE=full . ./.factory/prep.sh`): exports the values of `.env.example`, starts a throwaway PostgreSQL 17 if a localhost `postgres://` URL is there (init script from `docker-compose.yml`), builds workspace packages other packages depend on (`workspace:`), and with `app` runs `db:migrate`. Used before tests, type check, lint and the app start. If it fails, the run stops `needs-human` with its output.
+- Checks use the repo's own package manager; the app to start in a workspace is the root `dev` script, waiting on the web app's port.
+
 ## Package cache
 - Dependencies are not re-downloaded every run: the Docker volume `factory-pkg-cache` (mounted at /cache) holds the npm/pnpm/yarn package stores and the pnpm versions corepack fetched. Only the install step can write it; tests, checks and agents mount it read-only. The first run fills it, later installs reuse it (writing node_modules into the run folder is still the slow part on Windows). Clear it with `docker volume rm factory-pkg-cache`; rebuilding the image does not change an existing volume.
 
