@@ -42,7 +42,8 @@ export class Reporter {
   pipelineOk = false; lastPipelineTry = 0; lastBeat = -Infinity; lastKey = ""; doneFor = "";
   sent: number[] = []; timer?: ReturnType<typeof setInterval>; stopped = false; busy = false;
   constructor(o: ReporterOpts) {
-    this.o = { intervalMs: 60_000, tickMs: 2_000, graceMs: 90_000, idleExitMs: 3_600_000, ...o };
+    const given = Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)); // an option passed as undefined must not wipe out its default
+    this.o = { intervalMs: 60_000, tickMs: 2_000, graceMs: 90_000, idleExitMs: 3_600_000, ...given } as Reporter["o"];
     this.root = o.root ?? logsRoot();
   }
   now = (): number => (this.o.now ? this.o.now() : Date.now());
@@ -148,7 +149,7 @@ export class Reporter {
   }
 
   start(): void { void this.tick(); this.timer = setInterval(() => void this.tick(), this.o.tickMs); }
-  stop(): void { this.stopped = true; if (this.timer) clearInterval(this.timer); this.onStop?.(); }
+  stop(): void { if (this.stopped) return; this.stopped = true; if (this.timer) clearInterval(this.timer); this.onStop?.(); } // once only: onStop calls back into stop()
   onStop?: () => void;
 }
 
