@@ -1,7 +1,7 @@
 ---
 applies: patch, unit-code, unit-test, reproduce, review, review-fix
 ---
-<!-- PLACEHOLDER rules until the MockCompany engineering standards are provided. Replace this file; keep the `- **ID**: text` format. -->
+<!-- PLACEHOLDER rules until the company engineering standards are provided. Replace this file; keep the `- **ID**: text` format. -->
 # Engineering standards
 
 - **CODE-1**: Make the smallest change that satisfies the task; do not refactor unrelated code.

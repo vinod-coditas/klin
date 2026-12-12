@@ -1,15 +1,46 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { changeSet } from "./pr.ts";
 import type { Finding } from "./review.ts";
 
 // Stack standards checked mechanically: a change may not introduce an import (or a dependency) of a library that standards/stack.json
 // forbids. "Introduce" means present in the new code and not in the original file, so old brownfield code is never blamed.
-// package: the UI kit's npm name (UI-1); host: the login provider's host (AUTH-1). Both live in stack.json so no company name is in code.
+// package: the UI kit's npm name (UI-1); host: the login provider's host (AUTH-1). No company name lives in code or in stack.json: the UI package is
+// FOUND in the project's own dependencies (a name ending in "sunset-ui", or FACTORY_UI_PACKAGE), and the login host comes from FACTORY_AUTH_HOST.
 export interface StackRule { id: string; area: string; use: string; package: string | null; host?: string; forbid: string[]; reason: string }
 
 export function loadStack(path = "standards/stack.json"): StackRule[] {
   try { return (JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, "")).rules ?? []) as StackRule[]; } catch { return []; }
+}
+
+const UI_PKG = /(^|\/)sunset-ui$/;
+// The Sunset UI package this project actually depends on (root and workspace packages one level down), or undefined.
+export function uiPackage(dir: string): string | undefined {
+  const env = process.env.FACTORY_UI_PACKAGE?.trim();
+  if (env) return env;
+  const dirs = ["."];
+  for (const base of ["apps", "packages"]) try { for (const d of readdirSync(resolve(dir, base))) dirs.push(`${base}/${d}`); } catch { /* none */ }
+  for (const d of dirs) {
+    try {
+      const j = JSON.parse(readFileSync(resolve(dir, d, "package.json"), "utf8").replace(/^\uFEFF/, ""));
+      const hit = Object.keys({ ...j.dependencies, ...j.devDependencies }).find((n) => UI_PKG.test(n));
+      if (hit) return hit;
+    } catch { /* no package.json here */ }
+  }
+  return undefined;
+}
+// Where the installed package keeps the rules written for AI tools (they ship inside the package; nothing is fetched).
+export const uiDocs = (dir: string, pkg: string): string | undefined => {
+  for (const d of [".", ...["apps", "packages"].flatMap((b) => { try { return readdirSync(resolve(dir, b)).map((x) => `${b}/${x}`); } catch { return []; } })]) {
+    const p = `${d}/node_modules/${pkg}/agents`;
+    if (existsSync(resolve(dir, p, "rules.md"))) return p;
+  }
+  return undefined;
+};
+// stack.json rules with the project-specific values filled in.
+export function resolveRules(rules: StackRule[], dir: string): StackRule[] {
+  const pkg = uiPackage(dir), host = process.env.FACTORY_AUTH_HOST?.trim();
+  return rules.map((r) => r.id === "UI-1" && !r.package && pkg ? { ...r, package: pkg } : r.id === "AUTH-1" && !r.host && host ? { ...r, host } : r);
 }
 
 const CODE = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte"]);
@@ -45,6 +76,7 @@ export function contentFindings(file: string, old: string, now: string, rules: S
 
 export function stackFindings(src: string, work: string, rules = loadStack()): Finding[] {
   if (!rules.length) return [];
+  rules = resolveRules(rules, work);
   const cs = changeSet(src, work);
   const out: Finding[] = [];
   const hit = (name: string, file: string, how: string) => {
