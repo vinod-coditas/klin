@@ -851,3 +851,24 @@ test("model key preflight: a missing or blank key is reported with shell-specifi
     process.env.FACTORY_LLM_API_KEY = "llm_x"; assert.deepEqual(missingKeys(), []);
   } finally { if (was === undefined) delete process.env.FACTORY_LLM_API_KEY; else process.env.FACTORY_LLM_API_KEY = was; }
 });
+
+test("private registry: the token is referred to by name, only for hosts the project's .npmrc declares; extra egress hosts come from the environment", async () => {
+  const { registryHosts, installScript } = await import("./checks.ts");
+  const d = mkdtempSync(join(tmpdir(), "npmrc-"));
+  assert.deepEqual(registryHosts(d), []); // no .npmrc
+  assert.equal(installScript(d, "pnpm install", true), "pnpm install");
+  writeFileSync(join(d, ".npmrc"), "# comment\n@acme:registry=https://npm.example.test/\nregistry=http://insecure.example.test/\nstrict-ssl=true\n");
+  assert.deepEqual(registryHosts(d), ["npm.example.test/"]); // https only
+  const s = installScript(d, "pnpm install", true);
+  assert.match(s, /^printf '%s\\n' '\/\/npm\.example\.test\/:_authToken=\$\{FACTORY_NPM_TOKEN\}' >> "\$HOME\/\.npmrc" && pnpm install$/);
+  assert.equal(installScript(d, "pnpm install", false), "pnpm install"); // no token set: nothing is written
+
+  const { spawn } = await import("node:child_process");
+  const out: string = await new Promise((res, rej) => {
+    const p = spawn("node", ["--experimental-strip-types", "--no-warnings", "factory/egress.ts", "0", "egress.json"], { env: { ...process.env, FACTORY_EGRESS_ALLOW: "docs.example.test, .corp.example.test bad_host;rm evil.test" } });
+    p.stdout.once("data", (b) => { p.kill(); res(String(b)); }); p.on("error", rej); setTimeout(() => { p.kill(); rej(new Error("no reply")); }, 8000);
+  });
+  const allow: string[] = JSON.parse(out).allow;
+  assert.ok(allow.includes("docs.example.test") && allow.includes(".corp.example.test") && allow.includes("evil.test") && allow.includes("registry.npmjs.org"));
+  assert.ok(!allow.includes("bad_host;rm"), "invalid host names are dropped");
+});

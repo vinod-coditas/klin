@@ -67,8 +67,24 @@ export const runChecks = (dir: string, cfg: ChecksConfig, names: CheckName[]): C
   names.map((n) => runCheck(dir, n, cfg)).filter((r): r is CheckResult => !!r);
 
 // Dependency install: the only check with network, through the egress proxy (the registry host must be in egress.json).
+// A private registry: the project's own .npmrc says which hosts its packages come from; FACTORY_NPM_TOKEN (a name only, from your environment) is
+// the token for them. The container writes its own ~/.npmrc that refers to ${FACTORY_NPM_TOKEN} (npm, pnpm and yarn expand it), so the token is in no
+// file of the project, no command line and no log, and it exists only in the install container. Agent containers never get it.
+export function registryHosts(dir: string): string[] {
+  let t = "";
+  try { t = readFileSync(resolve(dir, ".npmrc"), "utf8"); } catch { return []; }
+  const hosts = new Set<string>();
+  for (const m of t.matchAll(/^\s*(?:@[\w.-]+:)?registry\s*=\s*"?https:\/\/([a-z0-9.-]+(?::\d+)?)(\/[^\s"]*)?"?\s*$/gim)) hosts.add(m[1] + (m[2] ?? "/"));
+  return [...hosts];
+}
+export function installScript(dir: string, cmd: string, token = !!process.env.FACTORY_NPM_TOKEN): string {
+  const regs = token ? registryHosts(dir) : [];
+  if (!regs.length) return cmd;
+  const lines = regs.map((h) => `//${h.endsWith("/") ? h : h + "/"}:_authToken=\${FACTORY_NPM_TOKEN}`);
+  return `printf '%s\\n' ${lines.map((l) => "'" + l + "'").join(" ")} >> "$HOME/.npmrc" && ${cmd}`;
+}
 export function runInstall(dir: string, cmd: string): { ok: boolean; output: string } {
-  const r = dockerRun({ dir, entrypoint: "sh", args: ["-c", cmd], network: "proxy", timeoutMs: 600_000 });
+  const r = dockerRun({ dir, entrypoint: "sh", args: ["-c", installScript(dir, cmd)], network: "proxy", timeoutMs: 600_000, secretEnv: ["FACTORY_NPM_TOKEN"] });
   return { ok: r.code === 0, output: tail(r.stdout + r.stderr) };
 }
 

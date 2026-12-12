@@ -20,7 +20,8 @@ let egressReady = false;
 export function ensureEgress(): void {
   if (egressReady) return;
   const allow = readFileSync(resolve("egress.json"));
-  const hash = createHash("sha1").update(allow).update(readFileSync(resolve("factory/egress.ts"))).digest("hex").slice(0, 12); // restart on a new allowlist OR new proxy code
+  const extra = process.env.FACTORY_EGRESS_ALLOW ?? "";
+  const hash = createHash("sha1").update(allow).update(extra).update(readFileSync(resolve("factory/egress.ts"))).digest("hex").slice(0, 12); // restart on a new allowlist OR new proxy code
   if (docker(["network", "inspect", NET]).status !== 0) {
     const n = docker(["network", "create", "--internal", NET]);
     if (n.status !== 0) throw new Error(`egress: cannot create network: ${n.stderr.trim()}`);
@@ -30,7 +31,7 @@ export function ensureEgress(): void {
     docker(["rm", "-f", PROXY]);
     const r = docker([
       "run", "-d", "--name", PROXY, "--label", `factory.allow=${hash}`,
-      "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "256m", "--pids-limit", "128",
+      "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "256m", "--pids-limit", "128", "-e", `FACTORY_EGRESS_ALLOW=${extra}`, // host names only, never a secret
       "-v", `${resolve("factory/egress.ts")}:/srv/egress.ts:ro`, "-v", `${resolve("egress.json")}:/srv/egress.json:ro`,
       "--entrypoint", "node", IMAGE, "--experimental-strip-types", "/srv/egress.ts", "3128", "/srv/egress.json",
     ]); // starts on the default bridge (has internet); then also joins the internal network
@@ -53,6 +54,7 @@ const interrupted = (dir: string): boolean => existsSync(resolve(dir, "..", "inb
 
 export function dockerRun(opts: {
   dir: string; args: string[]; entrypoint?: string; timeoutMs?: number; env?: Record<string, string>; network?: "proxy" | "none";
+  secretEnv?: string[]; // names of environment variables to pass through by NAME for this one run (a secret never goes on a command line)
 }): RunResult {
   if (interrupted(opts.dir)) throw new ChangeRequested();
   const network = opts.network ?? "none"; // default deny: a caller must ask for network access
@@ -61,7 +63,7 @@ export function dockerRun(opts: {
     ? { HTTPS_PROXY: PROXY_URL, HTTP_PROXY: PROXY_URL, https_proxy: PROXY_URL, http_proxy: PROXY_URL, NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1" }
     : {};
   const env = [
-    ...[...PASSTHROUGH_ENV, ...providerKeyNames()].filter((n) => process.env[n]).flatMap((n) => ["-e", n]), // names only: the value never touches a command line
+    ...[...PASSTHROUGH_ENV, ...providerKeyNames(), ...(opts.secretEnv ?? [])].filter((n) => process.env[n]).flatMap((n) => ["-e", n]), // names only: the value never touches a command line
     ...Object.entries({ ...opts.env, ...proxyEnv }).flatMap(([k, v]) => ["-e", `${k}=${v}`]), // non-secret values only
   ];
   const args = [

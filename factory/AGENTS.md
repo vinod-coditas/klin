@@ -6,6 +6,10 @@ Loaded when working inside `factory/`. The root `AGENTS.md` stays short and poin
 - Node 22, pnpm 10 (corepack, shared cache; the repo's pinned version downloads once through the proxy), Playwright + Chromium, PostgreSQL 17, OpenCode. Repo code only ever runs in here, never on the host, so the host needs just Node, Docker and git.
 - `factory-db start <DATABASE_URL> [init.sql]` starts a throwaway PostgreSQL 17 inside the container (localhost only, trust auth, data in /tmp), creates the URL's role and database and runs the init script. Containers cannot reach each other, so a database for tests has to live in the same container.
 
+## Private registries and extra hosts (no company hosts live in the code)
+- `FACTORY_EGRESS_ALLOW` (comma/space-separated host names, leading dot = subdomains) adds hosts to `egress.json` for this machine only. `FACTORY_NPM_TOKEN` is the token for the registries the project's own `.npmrc` names (https only): the install container writes a `~/.npmrc` that refers to `${FACTORY_NPM_TOKEN}`, so it is in no project file, command line or log, and agent containers never get it.
+- A docs site behind a browser sign-in cannot be read by agents; if the package ships its docs (for example under `node_modules/<pkg>/agents/`), they are read from there after install.
+
 ## Free-text requests (`factory run`)
 - `factory run "Fix the password reset bug in https://github.com/acme/app, the email is never sent" [--auto] [--push] [--branch=<b>] [--file=<request.txt>]`: finds the repo URL by pattern (never the model), clones or fast-forwards it into `git-repos/`, lets the router pick fix / feature / chore, then runs that workflow with per-unit factory commits. The original text is kept in `run.json` (`task.source`).
 - Only hosts in `FACTORY_GIT_HOSTS` (default `github.com`) are cloned, even if a human types the URL. Several repos in the text, no repo, an unsure router, or no task: it asks, and under `--auto` or without a terminal it stops (`needs-human`), never guesses. "Build a new ... app" with no repo is a new project: nothing to clone, never pushed.

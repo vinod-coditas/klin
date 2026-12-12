@@ -48,7 +48,9 @@ export function startProxy(port: number, list: string[], log: (e: Record<string,
 
 // Container entry: node egress.ts <port> <allowlist.json>
 if (process.argv[1]?.endsWith("egress.ts") && process.argv[2]) {
-  const list: string[] = JSON.parse(readFileSync(process.argv[3], "utf8").replace(/^﻿/, "")).allow;
+  // egress.json plus FACTORY_EGRESS_ALLOW (comma or space separated host names; a leading dot also matches subdomains): the factory carries no company hosts.
+  const extra = (process.env.FACTORY_EGRESS_ALLOW ?? "").split(/[\s,]+/).filter((h) => /^\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(h));
+  const list: string[] = [...JSON.parse(readFileSync(process.argv[3], "utf8").replace(/^﻿/, "")).allow, ...extra];
   startProxy(Number(process.argv[2]), list);
   console.log(JSON.stringify({ listening: Number(process.argv[2]), allow: list }));
 }
