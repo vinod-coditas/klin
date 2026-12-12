@@ -5,7 +5,8 @@ import type { Finding } from "./review.ts";
 
 // Stack standards checked mechanically: a change may not introduce an import (or a dependency) of a library that standards/stack.json
 // forbids. "Introduce" means present in the new code and not in the original file, so old brownfield code is never blamed.
-export interface StackRule { id: string; area: string; use: string; package: string | null; forbid: string[]; reason: string }
+// package: the UI kit's npm name (UI-1); host: the login provider's host (AUTH-1). Both live in stack.json so no company name is in code.
+export interface StackRule { id: string; area: string; use: string; package: string | null; host?: string; forbid: string[]; reason: string }
 
 export function loadStack(path = "standards/stack.json"): StackRule[] {
   try { return (JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, "")).rules ?? []) as StackRule[]; } catch { return []; }
@@ -17,22 +18,25 @@ const read = (p: string) => { try { return readFileSync(p, "utf8"); } catch { re
 const deps = (text: string): Set<string> => { try { const j = JSON.parse(text); return new Set(Object.keys({ ...j.dependencies, ...j.devDependencies })); } catch { return new Set(); } };
 
 // Names a file imports from Sunset UI (main entry or a per-component entry point).
-const sunsetNames = (text: string): string[] => [...text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']@MockCompany-ai\/sunset-ui(?:\/[\w-]+)?["']/g)]
+const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
+const sunsetNames = (text: string, pkg: string): string[] => [...text.matchAll(new RegExp(`import\\s+(?:type\\s+)?\\{([^}]*)\\}\\s+from\\s+["']${esc(pkg)}(?:\\/[\\w-]+)?["']`, "g"))]
   .flatMap((m) => m[1].split(",").map((s) => s.trim().split(/\s+as\s+/).pop()!.trim()).filter((n) => /^[A-Z]\w*$/.test(n)));
 // A Sunset component carrying className, style, asChild or render: the library drops these props, so using them is always a mistake.
 // Exceptions from Sunset's rules.md: three components accept these props on purpose.
 const UNSEALED = new Set(["HoverCardTrigger", "ContextMenuTrigger", "InputGroupButton"]);
-const sealBreaks = (text: string): number => sunsetNames(text).filter((name) => !UNSEALED.has(name)).reduce((n, name) =>
+const sealBreaks = (text: string, pkg: string): number => sunsetNames(text, pkg).filter((name) => !UNSEALED.has(name)).reduce((n, name) =>
   n + (text.match(new RegExp(`<${name}\\b(?:[^>{}]|\\{[^{}]*\\})*?\\s(?:className|style|asChild|render)(?=[=\\s/>])`, "g")) ?? []).length, 0);
 
 // Rules about what the code says, not only what it imports (Potato and Sunset UI standards).
-export function contentFindings(file: string, old: string, now: string): Finding[] {
+export function contentFindings(file: string, old: string, now: string, rules: StackRule[] = loadStack()): Finding[] {
   const out: Finding[] = [];
+  const sunsetPkg = rules.find((r) => r.id === "UI-1")?.package ?? undefined;
+  const potatoHost = rules.find((r) => r.id === "AUTH-1")?.host;
   const add = (severity: Finding["severity"], category: string, message: string, fix: string) => out.push({ severity, category, file, message, fix });
-  if (sealBreaks(now) > sealBreaks(old)) add("major", "standards", "UI-2: a Sunset UI component is given className, style, asChild or render; Sunset drops these props, so the styling never applies.", "Remove the prop; wrap the component in your own element for layout, or use Page, Section, Grid, Stack.");
+  if (sunsetPkg && sealBreaks(now, sunsetPkg) > sealBreaks(old, sunsetPkg)) add("major", "standards", "UI-2: a Sunset UI component is given className, style, asChild or render; Sunset drops these props, so the styling never applies.", "Remove the prop; wrap the component in your own element for layout, or use Page, Section, Grid, Stack.");
   const pub = /\b(?:NEXT_PUBLIC|VITE|REACT_APP)_\w*SECRET\w*/g;
   if ((now.match(pub) ?? []).length > (old.match(pub) ?? []).length) add("blocker", "security", "AUTH-3: a client secret is exposed through a browser-visible environment variable (NEXT_PUBLIC_, VITE_ or REACT_APP_).", "Keep client_secret in backend-only configuration and run the code-for-token exchange on the server.");
-  if (/potato\.MockCompany\.org/.test(now) && /response_type/.test(now)) {
+  if (potatoHost && new RegExp(esc(potatoHost)).test(now) && /response_type/.test(now)) {
     if (!/code_challenge/.test(now)) add("major", "security", "AUTH-1: a Potato authorization request is built without a PKCE code_challenge (S256), which Potato requires.", "Generate a code_verifier, send its SHA-256 code_challenge with code_challenge_method=S256, and keep the verifier on the server.");
     if (!/\bstate\b/.test(now)) add("major", "security", "AUTH-2: a Potato authorization request is built without a state value, so the callback cannot be checked against CSRF.", "Send a random state and verify it on the callback before exchanging the code.");
   }
@@ -54,7 +58,7 @@ export function stackFindings(src: string, work: string, rules = loadStack()): F
     } else if (CODE.has(extname(f))) {
       const old = read(resolve(src, f)), now = read(resolve(work, f));
       const before = specs(old); for (const s of specs(now)) if (!before.has(s)) hit(s, f, "imports");
-      out.push(...contentFindings(f, old, now));
+      out.push(...contentFindings(f, old, now, rules));
     }
   }
   return out;

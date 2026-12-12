@@ -59,3 +59,17 @@ test("stack standards: sealed Sunset props, exposed client secret, Potato reques
   const good = 'const u = "https://potato.MockCompany.org/auth?" + new URLSearchParams({ response_type: "code", client_id, code_challenge, code_challenge_method: "S256", state });';
   assert.deepEqual(contentFindings("login.ts", "", good), []);
 });
+
+test("stack content checks follow stack.json: a real package and host are picked up, and without them nothing is checked", async () => {
+  const { contentFindings } = await import("./stack.ts");
+  const rules = [
+    { id: "UI-1", area: "ui", use: "Acme UI", package: "@acme/ui-kit", forbid: [], reason: "r" },
+    { id: "AUTH-1", area: "login", use: "Acme SSO", package: null, host: "sso.acme.example", forbid: [], reason: "r" },
+  ];
+  const sealed = `import { Card } from "@acme/ui-kit";\nexport const A = () => <Card style={{ margin: 4 }} />;`;
+  assert.ok(contentFindings("a.tsx", "", sealed, rules).some((f) => f.message.startsWith("UI-2")));
+  const noPkce = 'const u = "https://sso.acme.example/auth?" + new URLSearchParams({ response_type: "code" });';
+  assert.ok(contentFindings("a.ts", "", noPkce, rules).some((f) => f.message.startsWith("AUTH-1")));
+  assert.equal(contentFindings("a.tsx", "", sealed, []).length, 0); // no rules configured: no company-specific checks
+  assert.equal(contentFindings("a.ts", "", 'const u = "https://sso.other.example/auth?response_type=code";', rules).length, 0); // another host is not Acme's
+});

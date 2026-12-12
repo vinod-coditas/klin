@@ -1,11 +1,12 @@
 {
-  "_note": "Machine-checked parts of standards/MockCompany-stack.md. `forbid` entries match an import specifier or dependency by prefix; only imports/dependencies a change INTRODUCES are flagged. Sources (need a MockCompany sign-in): https://potato.MockCompany.org/docs/auth/overview and https://sunset-ui.therixai.com/docs/getting-started",
+  "_note": "Machine-checked parts of standards/stack.md. Set `host` (AUTH-1) and `package` (UI-1) to the real login host and UI package for your organisation. `forbid` entries match an import specifier or dependency by prefix; only imports/dependencies a change INTRODUCES are flagged. Sources (need a MockCompany sign-in): https://potato.MockCompany.org/docs/auth/overview and https://sunset-ui.therixai.com/docs/getting-started",
   "rules": [
     {
       "id": "AUTH-1",
       "area": "login",
       "use": "Potato (OAuth 2.0 / OIDC Authorization Code with PKCE at https://potato.MockCompany.org/auth)",
       "package": null,
+      "host": "potato.MockCompany.org",
       "forbid": ["passport", "next-auth", "@auth/", "@auth0/", "firebase/auth", "@clerk/", "@supabase/auth", "keycloak-js", "jsonwebtoken", "bcrypt", "bcryptjs", "express-session", "oidc-client", "oidc-client-ts", "openid-client"],
       "reason": "MockCompany apps sign users in through Potato; do not add another auth library or hand-rolled login."
     },
