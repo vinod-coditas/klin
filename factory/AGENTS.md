@@ -2,6 +2,12 @@
 
 Loaded when working inside `factory/`. The root `AGENTS.md` stays short and points here.
 
+## Free-text requests (`factory run`)
+- `factory run "Fix the password reset bug in https://github.com/acme/app, the email is never sent" [--auto] [--push] [--branch=<b>] [--file=<request.txt>]`: finds the repo URL by pattern (never the model), clones or fast-forwards it into `git-repos/`, lets the router pick fix / feature / chore, then runs that workflow with per-unit factory commits. The original text is kept in `run.json` (`task.source`).
+- Only hosts in `FACTORY_GIT_HOSTS` (default `github.com`) are cloned, even if a human types the URL. Several repos in the text, no repo, an unsure router, or no task: it asks, and under `--auto` or without a terminal it stops (`needs-human`), never guesses. "Build a new ... app" with no repo is a new project: nothing to clone, never pushed.
+- Push needs `--push` and still asks before pushing to the branch (`--auto` skips the question). Without it the commits stay in the run; `factory push <runDir>` pushes later.
+- Optional `factory.json` at the repo root: `{"ui": {"command", "url"}, "checks": {...}}` says how to start the app and which checks to run, once per repo.
+
 ## Project checks (type check, lint, build, start)
 - Besides the tests, every run checks the project itself, in the sandbox: type check, lint, build, and that the app actually starts and answers. Commands come from `task.json` `"checks": {"install"?, "typecheck"?, "lint"?, "build"?, "run"?: {"command","url"}}` (an empty string switches one off) or are detected from `package.json` scripts (`typecheck`, `lint`, `build`; `tsc --noEmit` when the project has tsconfig and a local tsc). `run` falls back to `task.ui`. Nothing is invented.
 - They are recorded before the run changes anything. A check that passed must still pass: type check and lint after every unit (a failure goes back to the coder with the output), all of them in the final gate and after fix patches. A check that was already failing is reported, not blamed on the run; a new project has no such excuse.

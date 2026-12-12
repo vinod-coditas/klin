@@ -19,6 +19,25 @@ if (cmd === "fix" && arg) {
   if (r.workDir) (await import("./pr.ts")).buildPr(r.runDir); // pr.md next to the audit log
   process.exit(r.status === "fixed" ? 0 : 1);
 }
+if (cmd === "run") { // free text in, verified change out: "Fix X in https://github.com/org/repo". Clones (or updates) the repo, picks the workflow, commits per unit; --push asks before pushing.
+  const fs = await import("node:fs");
+  const file = process.argv.find((a) => a.startsWith("--file="))?.slice(7);
+  const text = file ? fs.readFileSync(file, "utf8") : process.argv.slice(3).filter((a) => !a.startsWith("--")).join(" ");
+  const { runRequest, isDone } = await import("./intake.ts");
+  const g = await import("./gitops.ts"), ff = await import("./featureflow.ts"), fx = await import("./fixflow.ts");
+  const out = await runRequest(text, { auto: process.argv.includes("--auto"), push: process.argv.includes("--push"), branch: process.argv.find((a) => a.startsWith("--branch="))?.slice(9) }, {
+    clone: (u) => g.cloneRepo(u),
+    flows: {
+      fix: (o) => fx.runFix({ src: o.src, task: o.task, auto: o.auto, git: o.git }),
+      feature: (o) => ff.runFeature({ src: o.src, task: o.task, auto: o.auto, git: o.git }),
+      chore: (o) => ff.runChore({ src: o.src, task: o.task, auto: o.auto, git: o.git }),
+      "new-project": (o) => ff.runNewProject({ task: o.task, auto: o.auto, git: o.git }),
+    },
+  });
+  console.log(JSON.stringify(out, null, 2));
+  if (out.workDir) (await import("./pr.ts")).buildPr(out.runDir!);
+  process.exit(isDone(out) ? 0 : 1);
+}
 if (cmd === "log" && arg) { // what the factory did in a run, in time order; --detail adds each agent's tool calls
   const { timeline } = await import("./logs.ts");
   console.log(timeline(arg, { detail: process.argv.includes("--detail") }));
@@ -195,5 +214,5 @@ if (cmd === "eval") {
   console.log(table(scores));
   process.exit(scores.every((s) => s.pass) ? 0 : scores.some((s) => !s.pass && !s.inconclusive) ? 1 : 3); // 3 = only provider-inconclusive
 }
-console.error("usage: factory <doctor | log <runDir> [--detail] | clone <url> [--into=<dir>] | push <runDir> | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
+console.error("usage: factory <doctor | run <problem + repo url> [--auto] [--push] [--branch=<b>] | log <runDir> [--detail] | clone <url> [--into=<dir>] | push <runDir> | ask <dir> <question> | amend <runDir> <change> [--now] | fix <dir> | feature <dir> [--auto] [--commit|--push] [--branch=<b>] | chore <dir> | new-project <dir> | backlog | kb <dir> | practices <dir> | apply <runDir> <repoDir> | resume <runDir> | ui [port] | eval [fixtureName]>");
 process.exit(2);

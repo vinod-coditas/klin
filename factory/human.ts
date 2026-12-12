@@ -72,3 +72,11 @@ export async function choose(auto: boolean, text: string, options: { key: string
   }
   return { key: "q", mode: "human" };
 }
+
+// One free-text answer (a repo URL, a missing task). No terminal or --auto = no answer: callers stop, never guess.
+export async function askLine(auto: boolean, question: string): Promise<{ text?: string; mode: Mode }> {
+  if (auto) return { mode: "auto" };
+  if (!interactive()) return { mode: "unavailable" };
+  const a = await prompt(`\n${question}\n> `);
+  return a && a.trim() ? { text: a.trim(), mode: "human" } : { mode: "human" };
+}
