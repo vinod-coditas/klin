@@ -68,7 +68,9 @@ export class Reporter {
       this.trail({ type: payload.type, stage: payload.stage, status: payload.status, code: r.status, problems });
       return { ok: r.ok, code: r.status, problems };
     } catch (e) {
-      this.trail({ type: payload.type, error: scrub(String((e as Error).message ?? e)).slice(0, 200) });
+      const why = (e as { cause?: { code?: string; message?: string } }).cause; // Node's "fetch failed" hides the real reason here (ENOTFOUND, ECONNREFUSED, ETIMEDOUT...)
+      const msg = `${(e as Error).message ?? e}${why ? ` (${why.code ?? why.message ?? ""})` : ""}`;
+      this.trail({ type: payload.type, error: scrub(msg).slice(0, 200) });
       return { ok: false, code: 0 };
     }
   }
