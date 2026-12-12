@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const SKIP = new Set([".factory", ".opencode", "node_modules", ".git"]);
+const SKIP = new Set([".factory", ".opencode"]); // harness and scratch: top level only
+const SKIP_ANYWHERE = new Set(["node_modules", ".git"]); // at any depth: a workspace has apps/*/node_modules, whose pnpm links point at other packages
 
 // path (posix, relative) -> sha1 of content
 export function snapshotFiles(dir: string, rel = ""): Map<string, string> {
   const out = new Map<string, string>();
   for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
-    if (!rel && SKIP.has(e.name)) continue;
+    if ((!rel && SKIP.has(e.name)) || SKIP_ANYWHERE.has(e.name) || e.isSymbolicLink()) continue; // links are never followed or read
     const p = rel ? `${rel}/${e.name}` : e.name;
     if (e.isDirectory()) for (const [k, v] of snapshotFiles(dir, p)) out.set(k, v);
     else out.set(p, createHash("sha1").update(readFileSync(join(dir, p))).digest("hex"));

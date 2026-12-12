@@ -883,3 +883,13 @@ test("a pnpm workspace whose root lists no dependencies still gets installed (lo
   assert.equal(detectApp(mk({ "package.json": root, "pnpm-lock.yaml": "x", "node_modules/.keep": "" })).install, undefined); // already installed
   assert.equal(detectApp(mk({ "package.json": JSON.stringify({ name: "x", scripts: { build: "tsc" } }) })).install, undefined); // nothing to install
 });
+
+test("snapshot skips node_modules at any depth and never follows symlinks (workspace layouts)", async () => {
+  const { snapshotFiles } = await import("./files.ts");
+  const { symlinkSync } = await import("node:fs");
+  const d = mkdtempSync(join(tmpdir(), "snap-"));
+  mkdirSync(join(d, "apps", "api", "node_modules", "@x"), { recursive: true }); mkdirSync(join(d, "packages", "shared"), { recursive: true });
+  writeFileSync(join(d, "apps", "api", "src.ts"), "a"); writeFileSync(join(d, "apps", "api", "node_modules", "dep.js"), "b"); writeFileSync(join(d, "packages", "shared", "i.ts"), "c");
+  try { symlinkSync(join(d, "packages", "shared"), join(d, "apps", "api", "link"), "junction"); } catch { /* no permission to link: the node_modules case still holds */ }
+  assert.deepEqual([...snapshotFiles(d).keys()].sort(), ["apps/api/src.ts", "packages/shared/i.ts"]);
+});
