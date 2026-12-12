@@ -10,6 +10,7 @@ const PASSTHROUGH_ENV = ["OPENROUTER_API_KEY", "OPENAI_API_KEY"];
 
 export interface RunResult { code: number; stdout: string; stderr: string }
 
+export const PKG_CACHE = "factory-pkg-cache";
 const NET = "factory-agent-net"; // --internal: no route to the outside
 const PROXY = "factory-egress";
 const PROXY_URL = `http://${PROXY}:3128`;
@@ -54,6 +55,7 @@ const interrupted = (dir: string): boolean => existsSync(resolve(dir, "..", "inb
 
 export function dockerRun(opts: {
   dir: string; args: string[]; entrypoint?: string; timeoutMs?: number; env?: Record<string, string>; network?: "proxy" | "none";
+  cache?: "rw"; // the install step may fill the shared package cache; every other run only reads it
   secretEnv?: string[]; // names of environment variables to pass through by NAME for this one run (a secret never goes on a command line)
 }): RunResult {
   if (interrupted(opts.dir)) throw new ChangeRequested();
@@ -62,13 +64,15 @@ export function dockerRun(opts: {
   const proxyEnv = network === "proxy"
     ? { HTTPS_PROXY: PROXY_URL, HTTP_PROXY: PROXY_URL, https_proxy: PROXY_URL, http_proxy: PROXY_URL, NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1", NODE_USE_ENV_PROXY: "1" } // NODE_USE_ENV_PROXY: Node's own fetch (corepack downloading a pinned pnpm) honours the proxy variables
     : {};
+  // Shared package cache (a Docker volume that outlives runs). Read-only except for install, so a test run or an agent cannot alter what later installs reuse.
+  const cacheEnv: Record<string, string> = opts.cache ? { COREPACK_HOME: "/cache/corepack", npm_config_cache: "/cache/npm", npm_config_store_dir: "/cache/pnpm-store", XDG_CACHE_HOME: "/cache/xdg", YARN_CACHE_FOLDER: "/cache/yarn", npm_config_prefer_offline: "true" } : { COREPACK_HOME: "/cache/corepack" };
   const env = [
     ...[...PASSTHROUGH_ENV, ...providerKeyNames(), ...(opts.secretEnv ?? [])].filter((n) => process.env[n]).flatMap((n) => ["-e", n]), // names only: the value never touches a command line
-    ...Object.entries({ ...opts.env, ...proxyEnv }).flatMap(([k, v]) => ["-e", `${k}=${v}`]), // non-secret values only
+    ...Object.entries({ ...cacheEnv, ...opts.env, ...proxyEnv }).flatMap(([k, v]) => ["-e", `${k}=${v}`]), // non-secret values only
   ];
   const args = [
     "run", "--rm", "--label", `factory.workdir=${resolve(opts.dir)}`,
-    "-v", `${resolve(opts.dir)}:/work`,
+    "-v", `${resolve(opts.dir)}:/work`, "-v", `${PKG_CACHE}:/cache${opts.cache ? "" : ":ro"}`,
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--memory", "2g", "--pids-limit", "256",
     "--network", network === "proxy" ? NET : "none",

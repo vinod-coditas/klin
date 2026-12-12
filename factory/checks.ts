@@ -84,7 +84,7 @@ export function installScript(dir: string, cmd: string, token = !!process.env.FA
   return `printf '%s\\n' ${lines.map((l) => "'" + l + "'").join(" ")} >> "$HOME/.npmrc" && ${cmd}`;
 }
 export function runInstall(dir: string, cmd: string): { ok: boolean; output: string } {
-  const r = dockerRun({ dir, entrypoint: "sh", args: ["-c", installScript(dir, cmd)], network: "proxy", timeoutMs: 600_000, secretEnv: ["FACTORY_NPM_TOKEN"] });
+  const r = dockerRun({ dir, entrypoint: "sh", args: ["-c", installScript(dir, cmd)], network: "proxy", timeoutMs: 600_000, cache: "rw", secretEnv: ["FACTORY_NPM_TOKEN"] });
   return { ok: r.code === 0, output: tail(r.stdout + r.stderr) };
 }
 

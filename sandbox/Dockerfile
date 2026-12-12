@@ -32,6 +32,8 @@ RUN sed -i 's/\r$//' /usr/local/bin/factory-db && chmod +x /usr/local/bin/factor
 
 # Non-root user; no sudo.
 RUN useradd -m -u 10001 agent
+# /cache is a named volume (factory-pkg-cache) that outlives runs: downloaded packages and pinned pnpm versions are reused. A new volume starts as a copy of this folder, so it begins with the image's own pnpm.
+RUN mkdir -p /cache && cp -r /opt/corepack /cache/corepack && chown -R agent /cache
 USER agent
 WORKDIR /work
 ENV HOME=/home/agent CI=1
