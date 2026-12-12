@@ -18,7 +18,7 @@ import type { Change } from "./inbox.ts";
 import { deltaUnits, describeChange, rollbackTo, validChangePlan } from "./change.ts";
 import type { ChangePlan } from "./change.ts";
 import { reviewGate, routerGate } from "./gate.ts";
-import { ALL, checkGate, describeFailed, FAST, projectChecks, runChecks, validChecks } from "./checks.ts";
+import { ALL, checkGate, describeFailed, FAST, fillBaseline, originalCopy, projectChecks, runChecks, validChecks } from "./checks.ts";
 import type { CheckName, CheckResult } from "./checks.ts";
 import { prepareApp, realOps } from "./appdetect.ts";
 import { registerUi, UI_CONFIG, UI_ERROR, UI_SPECS, validUi, writeUiConfig } from "./uitest.ts";
@@ -196,15 +196,16 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     sonar = sonarCfg ? "checked" : "skipped";
     if (!resuming) writeFileSync(baseFile, JSON.stringify(base, null, 2));
 
-    // Project checks (type check, lint, build, start): installed once, recorded at the start so only what THIS run breaks is blamed on it.
+    // Project checks (type check, lint, build, start) run after the changes. A check that fails is also run on the untouched original, so only what THIS run breaks is blamed on it.
     const pc = projectChecks(c.work, task);
     const strictChecks = kind === "new-project"; // a new project has no earlier state to excuse a failing check
     const checksFile = resolve(runDir, "checks-baseline.json");
-    const baseChecks: CheckResult[] = resuming ? (readJson<CheckResult[]>(checksFile) ?? []) : strictChecks ? [] : runChecks(c.work, pc, ALL);
-    if (!resuming) { writeFileSync(checksFile, JSON.stringify(baseChecks, null, 2)); audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), results: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) }); }
+    const baseChecks: CheckResult[] = resuming ? (readJson<CheckResult[]>(checksFile) ?? []) : [];
+    if (!resuming) { writeFileSync(checksFile, "[]"); audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), when: "lazy: a failing check is compared with the original" }); }
     // Runs the given checks; returns what to tell the coder (or the human) when one that passed before now fails.
     const gateChecks = (names: CheckName[]): string | undefined => {
       const now = runChecks(c.work, pc, names);
+      if (!strictChecks && src && fillBaseline(baseChecks, now, pc, () => originalCopy(src, runDir))) { writeFileSync(checksFile, JSON.stringify(baseChecks, null, 2)); audit(c, { step: "checks-baseline", compared: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) }); }
       const g = checkGate(baseChecks, now, strictChecks);
       audit(c, { step: "checks", results: now.map((r) => ({ name: r.name, ok: r.ok, seconds: r.seconds })), failed: g.failed.map((r) => r.name), alreadyFailing: g.preexisting.map((r) => r.name) });
       return g.failed.length ? describeFailed(g.failed) : undefined;

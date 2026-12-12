@@ -3,7 +3,7 @@ import { logsRoot } from "./logs.ts";
 import { basename, resolve } from "node:path";
 import { route } from "./router.ts";
 import { routerGate } from "./gate.ts";
-import { ALL, checkGate, describeFailed, projectChecks, runChecks, validChecks } from "./checks.ts";
+import { ALL, checkGate, describeFailed, fillBaseline, originalCopy, projectChecks, runChecks, validChecks } from "./checks.ts";
 import { prepareApp, realOps } from "./appdetect.ts";
 import { isTestPath } from "./guard.ts";
 import { stackVars, writePrep } from "./workspace.ts";
@@ -94,8 +94,8 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
   const pa = prepareApp(opts.task, c.work, { resuming: false, ops: realOps(c, vars.profile), log: (e) => audit(c, e) }); // install + find out how to start it, before any baseline
   if (pa.error) return finish(c, "needs-human", pa.error);
   const pc = projectChecks(c.work, opts.task);
-  const baseChecks = runChecks(c.work, pc, ALL);
-  audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), results: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) });
+  const baseChecks: import("./checks.ts").CheckResult[] = []; // filled lazily: a check that fails after the patch is run on the untouched original
+  audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), when: "lazy: a failing check is compared with the original" });
 
   // 1. baseline
   c.state.baseline = baseline(c.work);
@@ -187,7 +187,9 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
       const newSonar = afterSonar.filter((i) => diff.newSonarIssues.includes(i.key)).map((i) => `${i.rule} ${i.where} ${i.message}`);
       let checkFail = "";
       if (diff.ok) { // only worth the time once the tests say the fix works
-        const now = runChecks(c.work, pc, ALL), g = checkGate(baseChecks, now);
+        const now = runChecks(c.work, pc, ALL);
+        if (fillBaseline(baseChecks, now, pc, () => originalCopy(opts.src, c.runDir))) audit(c, { step: "checks-baseline", compared: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) });
+        const g = checkGate(baseChecks, now);
         audit(c, { step: "checks", results: now.map((r) => ({ name: r.name, ok: r.ok, seconds: r.seconds })), failed: g.failed.map((r) => r.name), alreadyFailing: g.preexisting.map((r) => r.name) });
         checkFail = g.failed.length ? describeFailed(g.failed) : "";
       }
