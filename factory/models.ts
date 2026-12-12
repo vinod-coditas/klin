@@ -7,13 +7,20 @@ export interface Models {
   providers?: Record<string, Provider>;
   tiers: Record<string, string>;
   agents: Record<string, string>;
-  limits: { maxRetries: number; maxCycles: number; stepsPerAgent: number; maxTokensPerRun: number; agentTimeoutSec?: number };
+  limits: { maxRetries: number; maxCycles: number; stepsPerAgent: number; maxTokensPerRun: number; agentTimeoutSec?: number; shortStepTimeoutSec?: number };
 }
 
 // Strip a UTF-8 BOM: Windows editors and PowerShell add one and JSON.parse rejects it.
 let active: Models | undefined; // the models file the current run loaded: agent containers get its providers and timeout
 export const loadModels = (path = "models.json"): Models => (active = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/, "")));
 export const activeProviders = (): Record<string, Provider> => active?.providers ?? {};
+// Steps that only read code and write a short document: a model that has not answered in a few minutes is stuck or queued, not thinking. They get a short limit
+// (and a retry, see runAgent); coding steps keep the long one.
+const SHORT_PHASES = new Set(["spec", "architecture", "plan", "chore-plan", "change-plan", "app-probe", "hypothesize"]);
+export const stepTimeoutMs = (phase: string): number => {
+  const long = activeTimeoutMs(), short = (active?.limits.shortStepTimeoutSec ?? 300) * 1000;
+  return SHORT_PHASES.has(phase) ? Math.min(short, long) : long;
+};
 export const activeTimeoutMs = (): number => (active?.limits.agentTimeoutSec ?? 1200) * 1000; // slow shared GPUs: ~12 tokens/s needs minutes per step
 export const providerKeyNames = (): string[] => Object.values(activeProviders()).map((p) => p.apiKeyEnv);
 

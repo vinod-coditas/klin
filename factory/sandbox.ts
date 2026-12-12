@@ -8,7 +8,7 @@ export const IMAGE = "factory-agent:dev";
 // Host env vars passed by NAME only, so values never appear on a command line. Add the event-day provider key here.
 const PASSTHROUGH_ENV = ["OPENROUTER_API_KEY", "OPENAI_API_KEY"];
 
-export interface RunResult { code: number; stdout: string; stderr: string }
+export interface RunResult { code: number; stdout: string; stderr: string; timedOut?: boolean }
 
 export const PKG_CACHE = "factory-pkg-cache";
 const NET = "factory-agent-net"; // --internal: no route to the outside
@@ -55,6 +55,7 @@ const interrupted = (dir: string): boolean => existsSync(resolve(dir, "..", "inb
 
 // Progress on stderr (stdout is the result): a line when a container starts and ends, and a "still running" line every FACTORY_HEARTBEAT_SEC (30) seconds.
 // The orchestrator blocks while a container runs, so the heartbeat is a tiny helper process that prints on its own. FACTORY_QUIET=1 silences it.
+export const progress = (msg: string): void => { if (!quiet()) console.error(msg); };
 const quiet = (): boolean => !!process.env.FACTORY_QUIET || !!process.env.NODE_TEST_CONTEXT;
 const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "run";
 const HEARTBEAT = `const [label, name, every, ppid] = process.argv.slice(1), t0 = Date.now();
@@ -126,7 +127,7 @@ export function dockerRun(opts: {
   if (timedOut) docker(["rm", "-f", name]); // killing the docker client does not stop the container
   if (!quiet()) { const s = Math.round((Date.now() - t0) / 100) / 10; console.error(timedOut ? `x ${label} timed out after ${s}s (container removed)` : (r.status ?? 1) === 0 ? `ok ${label} (${s}s)` : `x ${label} failed, exit ${r.status ?? 1} (${s}s)`); }
   if (interrupted(opts.dir)) throw new ChangeRequested(); // the container was killed by `amend --now`: its output is not trustworthy
-  return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "", timedOut };
 }
 
 // Fresh isolated copy of a source dir for one run.

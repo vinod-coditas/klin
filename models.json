@@ -38,6 +38,7 @@
     "maxCycles": 2,
     "stepsPerAgent": 40,
     "maxTokensPerRun": 400000,
-    "agentTimeoutSec": 1200
+    "agentTimeoutSec": 1200,
+    "shortStepTimeoutSec": 300
   }
 }

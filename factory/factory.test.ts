@@ -976,3 +976,19 @@ test("workspace app start and checks: web URL, env/database prep, shared package
   const c = projectChecks(d, {});
   assert.equal(c.typecheck, "PREP_MODE=libs . ./.factory/prep.sh && pnpm run typecheck"); assert.equal(c.build, "pnpm run build");
 });
+
+test("model call outcome: a call with no answer in its limit is retried, then reported plainly; temporary errors retried; real errors not", async () => {
+  const { afterAttempt } = await import("./agent.ts");
+  const { stepTimeoutMs, loadModels } = await import("./models.ts");
+  const ok = { timedOut: false, code: 0, stderr: "" };
+  assert.deepEqual(afterAttempt(ok, 1, true, 300), { retry: false });
+  const t = afterAttempt({ ...ok, timedOut: true, code: 1 }, 1, true, 300);
+  assert.equal(t.retry, true); assert.match(t.why!, /no answer within 300s/);
+  const last = afterAttempt({ ...ok, timedOut: true, code: 1 }, 3, true, 300);
+  assert.equal(last.retry, false); assert.match(last.providerError!, /no answer within 300s \(3 attempts\).*busy or stalled/);
+  assert.equal(afterAttempt({ ...ok, timedOut: true, code: 1 }, 1, false, 120).retry, false); // a caller with its own short limit wants a fast answer (classify, doctor)
+  assert.equal(afterAttempt({ ...ok, code: 1, providerError: "provider.error: 503 busy" }, 1, true, 300).retry, true);
+  assert.equal(afterAttempt({ ...ok, code: 1, providerError: "provider.auth: 401 invalid token" }, 1, true, 300).retry, false);
+  loadModels(); // models.json: reading steps get the short limit, coding steps the long one
+  assert.equal(stepTimeoutMs("spec"), 300_000); assert.equal(stepTimeoutMs("plan"), 300_000); assert.equal(stepTimeoutMs("unit-code"), 1_200_000);
+});
