@@ -7,3 +7,4 @@ dist/
 .spike/
 git-repos/
 factory-logs/
+!.env.example
