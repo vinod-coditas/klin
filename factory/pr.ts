@@ -88,6 +88,8 @@ export function buildPr(runDir: string): string {
     const blocked = gate.ok === false || gate.failed?.length || gate.broke?.length || gate.newSonarIssues?.length;
     out.push(`- Regression gate: ${blocked ? "BLOCKED" : "clean"}; no previously passing test broke: ${!(gate.newlyFailing?.length || gate.broke?.length)}; new Sonar issues: ${gate.newSonarIssues?.length ?? 0}`);
   }
+  const ck = [...audit].reverse().find((s) => s.step === "checks") as { results?: { name: string; ok: boolean }[]; alreadyFailing?: string[] } | undefined;
+  if (ck?.results?.length) out.push(`- Project checks: ${ck.results.map((r) => `${r.name} ${r.ok ? "ok" : ck.alreadyFailing?.includes(r.name) ? "failing before this change (not blamed on it)" : "FAILED"}`).join(", ")}`);
   out.push(`- SonarQube: ${res.sonar ?? "n/a"}`, "");
 
   const readWork = (f: string) => { try { return readFileSync(resolve(res.workDir, ".factory", f), "utf8"); } catch { return ""; } };

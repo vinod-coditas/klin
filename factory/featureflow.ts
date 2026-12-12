@@ -16,6 +16,8 @@ import type { Change } from "./inbox.ts";
 import { deltaUnits, describeChange, rollbackTo, validChangePlan } from "./change.ts";
 import type { ChangePlan } from "./change.ts";
 import { reviewGate, routerGate } from "./gate.ts";
+import { ALL, checkGate, describeFailed, FAST, projectChecks, runChecks, runInstall, validChecks } from "./checks.ts";
+import type { CheckName, CheckResult } from "./checks.ts";
 import { registerUi, UI_CONFIG, UI_ERROR, UI_SPECS, validUi, writeUiConfig } from "./uitest.ts";
 import { commitAll, GitError, prepareRepo, shipRun } from "./gitops.ts";
 import type { GitOpts, Repo, Shipped } from "./gitops.ts";
@@ -134,6 +136,7 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
   if (rg.note) audit(c, { step: "router", note: rg.note });
   // Browser tests: the task says how to start the app; the config is written (and re-written before every orchestrator test run) from that alone.
   if (task.ui !== undefined && !validUi(task.ui)) return finish(c, "needs-human", 'task.json "ui" must be {"command": "<start the app>", "url": "http://localhost:<port>"}');
+  if (task.checks !== undefined && !validChecks(task.checks)) return finish(c, "needs-human", 'task.json "checks" must look like {"install"?, "typecheck"?, "lint"?, "build"?: "<command>", "run"?: {"command", "url": "http://localhost:<port>"}}');
   if (task.ui) { registerUi(c.work, task.ui); writeUiConfig(c.work, task.ui); audit(c, { step: "ui", command: task.ui.command, url: task.ui.url }); }
   const overBy = (): string | undefined => overBudget(c) ? `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})` : undefined;
   const revise = (what: string, fb: string) => `\n\nThe reviewer did not approve your previous ${what}. Revise it to address this feedback and write the file again:\n${fb}\n`;
@@ -174,6 +177,25 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
     const sonarCfg = resuming ? ((await sonarUp()) ? await sonarSetup().catch(() => undefined) : undefined) : await sonarStart(c, sonarKey, base);
     sonar = sonarCfg ? "checked" : "skipped";
     if (!resuming) writeFileSync(baseFile, JSON.stringify(base, null, 2));
+
+    // Project checks (type check, lint, build, start): installed once, recorded at the start so only what THIS run breaks is blamed on it.
+    const pc = projectChecks(c.work, task);
+    const strictChecks = kind === "new-project"; // a new project has no earlier state to excuse a failing check
+    const checksFile = resolve(runDir, "checks-baseline.json");
+    if (pc.install && !resuming) {
+      const inst = runInstall(c.work, pc.install);
+      audit(c, { step: "install", command: pc.install, ok: inst.ok, output: inst.ok ? undefined : inst.output });
+      if (!inst.ok) return finish(c, "needs-human", `dependency install failed (\`${pc.install}\`; the registry host must be in egress.json): ${inst.output.slice(-300)}`);
+    }
+    const baseChecks: CheckResult[] = resuming ? (readJson<CheckResult[]>(checksFile) ?? []) : strictChecks ? [] : runChecks(c.work, pc, ALL);
+    if (!resuming) { writeFileSync(checksFile, JSON.stringify(baseChecks, null, 2)); audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), results: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) }); }
+    // Runs the given checks; returns what to tell the coder (or the human) when one that passed before now fails.
+    const gateChecks = (names: CheckName[]): string | undefined => {
+      const now = runChecks(c.work, pc, names);
+      const g = checkGate(baseChecks, now, strictChecks);
+      audit(c, { step: "checks", results: now.map((r) => ({ name: r.name, ok: r.ok, seconds: r.seconds })), failed: g.failed.map((r) => r.name), alreadyFailing: g.preexisting.map((r) => r.name) });
+      return g.failed.length ? describeFailed(g.failed) : undefined;
+    };
     if (resuming) {
       for (const s of prior) if (s.agent && s.usage) c.usage[s.agent] = addUsage(c.usage[s.agent] ?? emptyUsage(), s.usage); // earlier spend counts against the budget
       audit(c, { step: "resume", skipping: [...new Set(prior.map((s) => s.step))].filter((x) => ["spec", "approve-spec", "approve-architecture", "e2e-red", "plan", "approve-plan", "red", "green", "chore-green"].includes(x)) });
@@ -195,6 +217,8 @@ async function runBuild(kind: BuildKind, opts: BuildOpts & { src?: string; templ
       }
       audit(c, { step: "final-gate", failed: end.failed, broke, newTests: newTests.length, newSonarIssues: newIssues });
       if (end.failed.length || broke.length) return `final gate: failing tests ${[...end.failed, ...broke].join(", ")}`;
+      const ck = gateChecks(ALL); // type check, lint, build, and the project actually starting
+      if (ck) return `final gate: project checks failed\n${ck}`;
       if (newIssues.length) return `final gate: ${newIssues.length} new Sonar issue(s) introduced`;
       return undefined;
     };
@@ -502,7 +526,11 @@ This unit is behaviour a user sees in a browser. Prove it with a real-browser Pl
         const s = step(c, kind, "unit-code", "coder", { ...uv, feedback: fbk && `\n${fbk}\n` });
         if (s.bad.length) { restore(pre, c.work, s.bad, []); fbk = `You changed test files (${s.bad.join(", ")}). Fix the code, never the tests.`; continue; }
         const t = runTests(c.work);
-        if (!t.failed.filter((n) => !isE2e(n)).length) { green = true; t.passed.forEach((n) => known.add(n)); audit(c, { step: "green", unit: u.id, passed: t.passed.length, files: s.changed }); }
+        if (!t.failed.filter((n) => !isE2e(n)).length) {
+          const ck = gateChecks(FAST); // the unit is not done while it breaks the type check or lint
+          if (ck) { fbk = `The tests pass, but the project checks fail. Fix the code:\n${ck}`; continue; }
+          green = true; t.passed.forEach((n) => known.add(n)); audit(c, { step: "green", unit: u.id, passed: t.passed.length, files: s.changed });
+        }
         else fbk = `These tests still fail: ${t.failed.filter((n) => !isE2e(n)).join(", ")}.\n${t.raw.slice(-1200)}`;
       }
       lastPre = undefined;

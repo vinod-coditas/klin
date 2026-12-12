@@ -715,3 +715,21 @@ test("ui tests: report parsing, config safety and validation (no browser needed)
   assert.equal(validPlan([{ ...u, ui: true }], 4), true);
   assert.equal(validPlan([{ ...u, ui: "yes" }], 4), false);
 });
+
+test("project checks: detected from package.json, overridable and switch-off-able, validated, and only regressions are blamed", async () => {
+  const { projectChecks, validChecks, checkGate, FAST } = await import("./checks.ts");
+  const d = mkdtempSync(join(tmpdir(), "chk-"));
+  writeFileSync(join(d, "package.json"), JSON.stringify({ scripts: { lint: "eslint .", build: "tsc -p .", test: "x" } }));
+  assert.deepEqual(projectChecks(d, {}), { lint: "npm run lint --silent", build: "npm run build --silent" });
+  assert.deepEqual(projectChecks(d, { checks: { lint: "", typecheck: "tsc --noEmit", install: "npm ci" } }), { build: "npm run build --silent", typecheck: "tsc --noEmit", install: "npm ci" });
+  assert.deepEqual(projectChecks(d, { ui: { command: "npm start", url: "http://localhost:3000" } }).run, { command: "npm start", url: "http://localhost:3000" });
+  assert.deepEqual(projectChecks(mkdtempSync(join(tmpdir(), "chk-")), {}), {}); // no package.json: nothing invented
+  assert.deepEqual(FAST, ["typecheck", "lint"]);
+  assert.equal(validChecks({ lint: "npm run lint", run: { command: "npm start", url: "http://localhost:3000" } }), true);
+  for (const bad of [null, [], { lint: 5 }, { run: { command: "x", url: "https://example.com" } }, { run: { command: "", url: "http://localhost:1" } }, { build: "x".repeat(400) }]) assert.equal(validChecks(bad), false, JSON.stringify(bad));
+  const r = (name: string, ok: boolean) => ({ name, command: "c", ok, seconds: 0, output: "" } as import("./checks.ts").CheckResult);
+  const g = checkGate([r("lint", true), r("build", false)], [r("lint", false), r("build", false), r("typecheck", false)]);
+  assert.deepEqual(g.failed.map((x) => x.name), ["lint", "typecheck"]); // passed before / not there before
+  assert.deepEqual(g.preexisting.map((x) => x.name), ["build"]); // already broken: reported, not blamed
+  assert.equal(checkGate([r("build", false)], [r("build", false)], true).failed.length, 1); // a new project has no excuse
+});

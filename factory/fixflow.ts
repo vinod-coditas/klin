@@ -3,6 +3,7 @@ import { logsRoot } from "./logs.ts";
 import { basename, resolve } from "node:path";
 import { route } from "./router.ts";
 import { routerGate } from "./gate.ts";
+import { ALL, checkGate, describeFailed, projectChecks, runChecks, runInstall, validChecks } from "./checks.ts";
 import { GitError, prepareRepo, shipRun } from "./gitops.ts";
 import type { GitOpts, Repo, Shipped } from "./gitops.ts";
 import type { Task } from "./router.ts";
@@ -83,6 +84,17 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
     return r;
   };
   const vars = { title: opts.task.title, body: opts.task.body ?? "", profile: knowledge(c.work) };
+
+  // Project checks (type check, lint, build, start): installed once, recorded before any change, so only what the fix breaks is blamed on it.
+  if (opts.task.checks !== undefined && !validChecks(opts.task.checks)) return finish(c, "needs-human", 'task.json "checks" must look like {"install"?, "typecheck"?, "lint"?, "build"?: "<command>", "run"?: {"command", "url": "http://localhost:<port>"}}');
+  const pc = projectChecks(c.work, opts.task);
+  if (pc.install) {
+    const inst = runInstall(c.work, pc.install);
+    audit(c, { step: "install", command: pc.install, ok: inst.ok, output: inst.ok ? undefined : inst.output });
+    if (!inst.ok) return finish(c, "needs-human", `dependency install failed (\`${pc.install}\`; the registry host must be in egress.json): ${inst.output.slice(-300)}`);
+  }
+  const baseChecks = runChecks(c.work, pc, ALL);
+  audit(c, { step: "checks-baseline", configured: Object.keys(pc).filter((k) => k !== "install"), results: baseChecks.map((r) => ({ name: r.name, ok: r.ok })) });
 
   // 1. baseline
   c.state.baseline = baseline(c.work);
@@ -171,7 +183,13 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
       const afterSnap = { passed: after.passed, failed: after.failed, flaky: c.state.baseline!.flaky, sonarIssues: afterSonar.map((i) => i.key) };
       const diff = regressionDiff(c.state.baseline!, afterSnap, failingTest);
       const newSonar = afterSonar.filter((i) => diff.newSonarIssues.includes(i.key)).map((i) => `${i.rule} ${i.where} ${i.message}`);
-      return { diff, newSonar };
+      let checkFail = "";
+      if (diff.ok) { // only worth the time once the tests say the fix works
+        const now = runChecks(c.work, pc, ALL), g = checkGate(baseChecks, now);
+        audit(c, { step: "checks", results: now.map((r) => ({ name: r.name, ok: r.ok, seconds: r.seconds })), failed: g.failed.map((r) => r.name), alreadyFailing: g.preexisting.map((r) => r.name) });
+        checkFail = g.failed.length ? describeFailed(g.failed) : "";
+      }
+      return { diff, newSonar, checkFail };
     };
     let v: Awaited<ReturnType<typeof verify>>;
     try { v = await verify(); } catch (e) {
@@ -181,7 +199,7 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
     }
     const { diff, newSonar } = v;
     audit(c, { step: "regression-diff", ...diff, newSonar, patchViolations: p.bad });
-    if (diff.ok && !p.bad.length) {
+    if (diff.ok && !p.bad.length && !v.checkFail) {
       // code review: findings decide. Blocker/major go back to the coder with tests locked; the whole verification reruns after each rework.
       for (let round = 1; ; round++) {
         if (overBudget(c)) return finish(c, "escalated", `token budget exceeded (${totalTokens(spent(c))} > ${models.limits.maxTokensPerRun})`, { changed: p.changed });
@@ -198,12 +216,12 @@ export async function runFix(opts: { src: string; task: Task; auto?: boolean; gi
         let again: Awaited<ReturnType<typeof verify>>;
         try { again = await verify(); } catch (e) { return finish(c, "escalated", `Sonar gate could not run after review rework: ${String((e as Error).message).slice(0, 200)}`, { changed: p.changed }); }
         audit(c, { step: "regression-diff", afterReview: round, ...again.diff, newSonar: again.newSonar });
-        if (!again.diff.ok || again.newSonar.length) return finish(c, "escalated", `after review rework: ${again.diff.newlyFailing.length ? "newly failing: " + again.diff.newlyFailing.join(", ") : again.diff.reproPasses ? "" : "repro no longer passes"} ${again.newSonar.length ? "new Sonar issues" : ""}`.trim(), { changed: p.changed });
+        if (!again.diff.ok || again.newSonar.length || again.checkFail) return finish(c, "escalated", `after review rework: ${again.checkFail ? "project checks failed " : ""}${again.diff.newlyFailing.length ? "newly failing: " + again.diff.newlyFailing.join(", ") : again.diff.reproPasses ? "" : "repro no longer passes"} ${again.newSonar.length ? "new Sonar issues" : ""}`.trim(), { changed: p.changed });
         Object.assign(diff, again.diff);
       }
     }
     if (newSonar.length) c.state.hypotheses.find((x) => x.id === h.id)!.evidence += `\nsonar: ${newSonar.join("; ")}`;
-    onVerifyFailed(c.state, p.bad.length ? `patch touched forbidden files: ${p.bad.join(", ")}` : `newly failing: ${diff.newlyFailing.join(", ") || "none"}; repro passes: ${diff.reproPasses}`);
+    onVerifyFailed(c.state, p.bad.length ? `patch touched forbidden files: ${p.bad.join(", ")}` : v.checkFail ? `project checks failed after the patch:\n${v.checkFail}` : `newly failing: ${diff.newlyFailing.join(", ") || "none"}; repro passes: ${diff.reproPasses}`);
     restore(preDir, c.work, p.changed, ["test/"]);
   }
   return finish(c, "escalated", `no verified fix after ${c.state.cycles} cycles; rejected: ${c.state.hypotheses.map((h) => h.cause).join(" | ")}`);

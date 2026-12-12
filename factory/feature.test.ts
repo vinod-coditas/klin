@@ -698,3 +698,59 @@ test("ui: a spec that cannot run is not a red test, and a ui unit without a conf
   const badTask = await runFeature({ src: await uiSrc(), task: { ...TASK, ui: { command: "x", url: "https://example.com" } } as typeof TASK, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
   assert.equal(badTask.status, "needs-human");
 });
+
+// Project checks in the sandbox: type check / lint / build commands and "does the app start".
+async function checksSrc(files: Record<string, string>) {
+  const { cpSync, mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const src = mkdtempSync(resolve(tmpdir(), "factory-chk-")); cpSync(SRC, src, { recursive: true });
+  for (const [f, body] of Object.entries(files)) writeFileSync(resolve(src, f), body);
+  return src;
+}
+const NO_TODO = `import { readFileSync } from "node:fs";\nif (readFileSync("src/coupon.ts", "utf8").includes("TODO")) { console.error("lint: TODO is not allowed in src/coupon.ts"); process.exit(1); }\n`;
+const TODO_CODE = (o: AgentCall) => { GOOD_CODE(o); appendFileSync(resolve(o.dir, "src/coupon.ts"), "// TODO tidy\n"); };
+const FIX_LINT = (o: AgentCall) => {
+  if (!o.prompt.includes("project checks fail")) return TODO_CODE(o); // first attempt: tests pass but lint fails
+  writeFileSync(resolve(o.dir, "src/coupon.ts"), readFileSync(resolve(o.dir, "src/coupon.ts"), "utf8").replace("// TODO tidy\n", ""));
+};
+
+test("checks: tests pass but lint fails -> the coder is sent back with the lint output, then the unit completes", async () => {
+  const src = await checksSrc({ "lint.mjs": NO_TODO });
+  script({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": FIX_LINT, review: REVIEW_OK });
+  const m2 = { ...m }; m2.limits = { ...m.limits, maxRetries: 2 }; writeFileSync(`${ROOT}/models2.json`, JSON.stringify(m2));
+  const r = await runFeature({ src, task: { ...TASK, checks: { lint: "node lint.mjs" } }, auto: true, modelsPath: `${ROOT}/models2.json`, runRoot: ROOT });
+  assert.equal(r.status, "done", r.reason);
+  const audit = readFileSync(`${r.runDir}/audit.jsonl`, "utf8");
+  assert.match(audit, /"step":"checks"[^\n]*"failed":\["lint"\]/); // the first attempt was caught
+  assert.match(audit, /"step":"checks"[^\n]*"failed":\[\][^\n]*"alreadyFailing":\[\]/);
+  assert.match(readFileSync(`${r.runDir}/agents/005-unit-code/prompt.md`, "utf8"), /TODO is not allowed/); // the coder saw the lint output
+  const { buildPr } = await import("./pr.ts");
+  assert.match(buildPr(r.runDir), /Project checks: lint ok/);
+});
+
+test("checks: a failing build blocks the final gate; a check that was already failing is not blamed on the run", async () => {
+  const bad = await checksSrc({ "build.mjs": `import { readFileSync } from "node:fs";\nif (readFileSync("src/coupon.ts", "utf8").includes("EXPIRY")) { console.error("build: cannot resolve EXPIRY"); process.exit(1); }\n` });
+  script({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE, review: REVIEW_OK });
+  const r = await runFeature({ src: bad, task: { ...TASK, checks: { build: "node build.mjs" } }, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+  assert.equal(r.status, "escalated");
+  assert.match(r.reason!, /final gate: project checks failed[\s\S]*build failed[\s\S]*cannot resolve EXPIRY/);
+  const old = await checksSrc({ "lint.mjs": `console.error("lint: broken long before this change"); process.exit(1);\n` });
+  script({ spec: SPEC, plan: PLAN, "unit-test": REDTEST, "unit-code": GOOD_CODE, review: REVIEW_OK });
+  const ok = await runFeature({ src: old, task: { ...TASK, checks: { lint: "node lint.mjs" } }, auto: true, modelsPath: `${ROOT}/models.json`, runRoot: ROOT });
+  assert.equal(ok.status, "done", ok.reason);
+  assert.match(readFileSync(`${ok.runDir}/audit.jsonl`, "utf8"), /"alreadyFailing":\["lint"\]/);
+});
+
+test("checks: the project is actually started; an app that never answers fails the run check", async () => {
+  const { runCheck } = await import("./checks.ts");
+  const d = await checksSrc({ "server.mjs": page("<h1>up</h1>") });
+  const up = runCheck(d, "run", { run: { command: "node server.mjs", url: "http://localhost:4173" } });
+  assert.equal(up!.ok, true, up!.output);
+  assert.match(up!.output, /app answered/);
+  const down = runCheck(d, "run", { run: { command: "node server.mjs", url: "http://localhost:9999" } });
+  assert.equal(down!.ok, false);
+  assert.match(down!.output, /did not answer at http:\/\/localhost:9999/);
+  const crash = runCheck(d, "run", { run: { command: "node -e \"throw new Error('boom at startup')\"", url: "http://localhost:4173" } });
+  assert.equal(crash!.ok, false);
+  assert.match(crash!.output, /boom at startup/); // the app's own error is shown
+});
